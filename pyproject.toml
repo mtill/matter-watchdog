@@ -1,0 +1,39 @@
+[project]
+name = "matter-watchdog"
+version = "1.0.0"
+description = "Door/window alarms and thermostat control for Matter devices via matterjs-server"
+requires-python = ">=3.11"
+dependencies = ["websockets>=13"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist", "ruff", "mypy"]
+
+[project.scripts]
+matter-watchdog = "matter_watchdog.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["matter_watchdog"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "ASYNC", "RUF", "C4", "PIE", "RET"]
+ignore = [
+    "ASYNC109",  # Connection.request(timeout=...) is a deliberate, documented parameter
+    "RUF001", "RUF002", "RUF003",  # ASCII look-alike warnings for degree signs etc. in text
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
