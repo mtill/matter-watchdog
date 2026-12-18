@@ -15,7 +15,7 @@ from .availability import AvailabilityMonitor, watched_node_names
 from .client import MatterClient
 from .config import Config
 from .connection_monitor import ConnectionMonitor
-from .device_schedule import DeviceScheduler, light_scheduler, plug_scheduler
+from .device_schedule import DeviceScheduler, light_scheduler, plug_scheduler, thermostat_scheduler
 from .dispatch import EventDispatcher
 from .lights import LightService, LightTracker
 from .notifier import ScriptNotifier, TcpBuzzerNotifier
@@ -24,7 +24,6 @@ from .plugs import PlugService, PlugTracker
 from .remote_control import RemoteController
 from .state_store import PlugStateMemory, SetpointMemory, StateFile
 from .thermostat import ThermostatService, ThermostatTracker
-from .thermostat_schedule import ThermostatScheduler
 from .window_control import WindowController
 
 log = logging.getLogger(__name__)
@@ -38,7 +37,7 @@ class Daemon:
     plugs: PlugTracker
     summary: str
     connection_monitor: ConnectionMonitor | None = None
-    schedulers: list[ThermostatScheduler | DeviceScheduler] = field(default_factory=list)
+    schedulers: list[DeviceScheduler] = field(default_factory=list)
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
     def start(self) -> None:
@@ -104,7 +103,6 @@ def build_daemon(config: Config) -> Daemon:
     thermostat_service = ThermostatService(config, client, thermostats)
     setpoint_memory = SetpointMemory(state_file)
     window_controller = WindowController(config, thermostat_service, setpoint_memory)
-    scheduler = ThermostatScheduler(config, thermostat_service, setpoint_memory)
     windows = window_controller if window_controller.enabled else None
     plug_service = PlugService(config, client, plug_tracker)
     plug_memory = PlugStateMemory(state_file)
@@ -113,7 +111,11 @@ def build_daemon(config: Config) -> Daemon:
     light_service = LightService(config, client, light_tracker)
     schedulers = [
         s
-        for s in (scheduler, plug_scheduler(config, plug_service, plug_memory), light_scheduler(config, light_service))
+        for s in (
+            thermostat_scheduler(config, thermostat_service, setpoint_memory),
+            plug_scheduler(config, plug_service, plug_memory, plug_window_controller),
+            light_scheduler(config, light_service),
+        )
         if s.enabled
     ]
     remote_controller = RemoteController(config, light_service, plug_service)

@@ -64,6 +64,10 @@ class PlugWindowController:
     def enabled(self) -> bool:
         return bool(self._plugs)
 
+    def is_open(self, node_id: int) -> bool:
+        """True while any window of this plug is open."""
+        return bool(self._open_sensors.get(node_id))
+
     def handle_event(self, event: SensorEvent) -> None:
         for plug_id in self._by_sensor.get(event.node_id, ()):
             plug = self._plugs[plug_id]

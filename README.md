@@ -121,8 +121,9 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
 - Light entry: `"on": false` switches off; otherwise the light is switched on, optionally with `brightness_percent`
   (1-100) and/or a colour (`kelvin` within the light's range, or `rgb`) - the same fields as `default`. `{ "time": "06:00" }`
   alone just switches on. `"on": false` cannot be combined with brightness or colour.
-- Plug with an open window (switched off by the window handling): a scheduled "on" is left to the restore when the
-  windows close; a scheduled "off" cancels that restore. Lights have no window handling.
+- Plug with an open window (or waiting to be switched on again): a scheduled "on" is remembered and happens when the
+  windows close, even if the plug was already off; a scheduled "off" cancels that. With `restore_state: false` a
+  scheduled "on" is skipped while a window is open. Lights have no window handling.
 
 ### Window-open handling
 
@@ -298,8 +299,7 @@ websocket frame is logged with a traceback and the daemon keeps running; a faili
               ├─ lights.py / plugs.py  LightTracker + LightService (KAJPLATS), PlugTracker + PlugService (TOFSMYGGA)
               │    └─ commands.py       device_command helper shared by both
               ├─ remote_control.py  RemoteController: BILRESA button events -> light / plug commands
-              ├─ thermostat_schedule.py  ThermostatScheduler: daily setpoints per thermostat (schedule.py = time logic)
-              ├─ device_schedule.py  daily on/off (plugs) and on/off/colour/brightness (lights) schedules
+              ├─ device_schedule.py  daily schedules: thermostat setpoints, plug on/off, light on/off/colour/brightness (schedule.py = time logic)
               ├─ window_control.py  lower setpoint while windows are open, restore afterwards
               ├─ plug_window_control.py  switch plugs off while windows are open, on again afterwards
               │    └─ state_store.py       remembers the pre-window setpoint / plug state (JSON, survives restarts)
