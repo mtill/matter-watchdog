@@ -1,0 +1,7 @@
+websockets>=13
+
+[dev]
+pytest>=8
+pytest-xdist
+ruff
+mypy

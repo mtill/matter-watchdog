@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: matter-watchdog
+Version: 1.0.0
+Summary: Door/window alarms and thermostat control for Matter devices via matterjs-server
+Requires-Python: >=3.11
+Requires-Dist: websockets>=13
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Requires-Dist: pytest-xdist; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
+Requires-Dist: mypy; extra == "dev"

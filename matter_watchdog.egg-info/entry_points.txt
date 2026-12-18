@@ -1,0 +1,2 @@
+[console_scripts]
+matter-watchdog = matter_watchdog.cli:main
