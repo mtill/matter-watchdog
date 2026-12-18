@@ -27,6 +27,13 @@ class ScheduleEntry:
     setpoint: float
 
 
+@dataclass(frozen=True, slots=True)
+class DailyTime:
+    """Every day at `time` (local clock): a bare trigger time, usable with `last_due`."""
+
+    time: time
+
+
 def parse_time(value: object) -> time:
     if not isinstance(value, str) or not _HHMM.match(value):
         raise ValueError(f'expected "HH:MM", got {value!r}')

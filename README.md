@@ -56,7 +56,10 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
                                "repeat_interval_seconds": 60 } },   // default 60
     "sensors": [ { "node_id": 12, "name": "Front door" },
                  { "node_id": 13, "name": "Bedroom window", "alert_timeout_seconds": 120,
-                   "quiet_hours": ["22:00", "07:00"] } ]
+                   "quiet_hours": ["22:00", "07:00"] },
+                 { "node_id": 14, "name": "Kitchen window",
+                   "evening_warning": { "times": ["21:00", "23:30"] },
+                   "winter_alert": { "months": [11, 12, 1, 2, 3], "timeout_seconds": 600 } } ]
 
 - Sensor open for `alert_timeout_seconds` -> send `payload` up to `max_sends` times, `repeat_interval_seconds` apart.
 - `"alert_timeout_seconds": null` switches the alert off for that sensor (or, in `buzzer.defaults`, for all sensors that
@@ -64,8 +67,30 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
   open/close cancel gesture - but still works as a window sensor for thermostats and plugs.
   Any of these four settings can be given per sensor; `buzzer.defaults` fills in the rest.
 - Closing the sensor cancels its alarm. Open->close within `cancel_window_seconds` cancels **all** active alarms.
+- **Evening warning** (`evening_warning`, optional): `{ "times": ["HH:MM", ...] }`. At each of these times of day
+  (local time of the machine running the daemon) a sensor that is **still open** sounds the buzzer: `payload` up to
+  `max_sends` times, `repeat_interval_seconds` apart, stopping as soon as the sensor closes. A closed sensor stays
+  silent. Use it to be reminded at bedtime about a window that was left open during the day.
+  - It is independent of `alert_timeout_seconds`: a sensor with `"alert_timeout_seconds": null` still gets its evening
+    warning (and such a sensor is then no longer "ignored by the buzzer entirely").
+  - Only a sensor that is open at that moment counts. If its normal open-too-long alarm is still running for that
+    sensor (already buzzing, or about to), the evening warning is skipped so the buzzer is not triggered twice.
+    If the state of the sensor is not known yet (right after a daemon start), nothing is sent.
+  - `quiet_hours` apply to it too, so pick times outside them (a warning due inside quiet hours is held back until they end).
+  - Can be set in `buzzer.defaults` for all sensors; `"evening_warning": null` switches it off for one sensor.
+  - Checked against the wall clock every 30 s, so DST changes cannot make a time fire late or twice. Needs a daemon restart to change.
 - `quiet_hours: ["HH:MM","HH:MM"]` delays alerts/sends until the quiet window ends (may cross midnight;
   re-checked against the wall clock every 60 s, so DST changes cannot delay an alarm).
+
+- **Winter alert** (`winter_alert`, optional, per sensor or in `buzzer.defaults`):
+  `{ "months": [11, 12, 1, 2, 3], "timeout_seconds": 600 }` (months 1-12). The buzzer sounds when the sensor has been
+  open for `timeout_seconds` **and that moment falls in one of the listed months** (local date of the machine running
+  the daemon). In the other months this alert stays silent.
+  - It is independent of `alert_timeout_seconds` (use `null` there if the winter alert is the only one you want, or a
+    longer normal timeout as a second stage). The month is checked once, when the time is up.
+  - It sounds once per opening (`payload` / `max_sends` / `repeat_interval_seconds` / `quiet_hours` as usual) and is
+    skipped if the normal alarm has already sounded for that opening. Closing the sensor or the cancel gesture cancels it.
+  - `"winter_alert": null` switches it off for one sensor. Needs a daemon restart to change.
 
 ## Thermostats
 
@@ -294,7 +319,7 @@ websocket frame is logged with a traceback and the daemon keeps running; a faili
               ├─ dispatch.py     routes events to handlers, isolates handler failures
               ├─ client.py       Connection (request/response + events), MatterClient (reconnect, resync)
               │    └─ protocol.py   wire format -> SensorEvent / AttributeUpdate / NodeAvailability
-              ├─ alarm.py        AlarmManager: timers, repeats, cancel gesture, quiet hours   (buzzer)
+              ├─ alarm.py        AlarmManager: timers, repeats, cancel gesture, quiet hours, evening + winter alerts   (buzzer)
               ├─ thermostat.py   ThermostatTracker (state), ThermostatService (validated writes)
               ├─ lights.py / plugs.py  LightTracker + LightService (KAJPLATS), PlugTracker + PlugService (TOFSMYGGA)
               │    └─ commands.py       device_command helper shared by both

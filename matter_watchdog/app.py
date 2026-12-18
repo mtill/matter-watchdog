@@ -38,6 +38,7 @@ class Daemon:
     summary: str
     connection_monitor: ConnectionMonitor | None = None
     schedulers: list[DeviceScheduler] = field(default_factory=list)
+    alarms: AlarmManager | None = None
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
     def start(self) -> None:
@@ -45,6 +46,8 @@ class Daemon:
             self.connection_monitor.start()  # the link counts as down until the client connects
         for scheduler in self.schedulers:
             scheduler.start()
+        if self.alarms is not None:
+            self.alarms.start()  # evening warnings
 
     async def pump(self) -> None:
         """Process events until cancelled."""
@@ -138,6 +141,7 @@ def build_daemon(config: Config) -> Daemon:
         plugs=plug_tracker,
         summary=_summary(config),
         schedulers=schedulers,
+        alarms=alarms,
         connection_monitor=connection_monitor,
         closers=[
             m.aclose
