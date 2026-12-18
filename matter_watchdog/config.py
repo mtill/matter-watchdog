@@ -10,6 +10,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from .device_config import (
     parse_remotes,
 )
 from .quiet_hours import QuietHours
-from .schedule import DailyTime, ScheduleEntry, parse_time
+from .schedule import ScheduleEntry, parse_time
 from .validation import (
     ConfigError,
     as_ascii,
@@ -51,6 +52,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "ConnectionAlertConfig",
+    "ExtraAlert",
     "LightConfig",
     "NodeConfig",
     "NodeOfflineConfig",
@@ -101,11 +103,22 @@ class BuzzerConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class WinterAlert:
-    """Buzzer if the sensor is open for `timeout` seconds - but only in these calendar months (1-12)."""
+class ExtraAlert:
+    """One rule: buzzer if the sensor has been open for `timeout` seconds *and* every given filter matches.
 
-    months: frozenset[int]
+    `months` (calendar months 1-12) and `hours` (a daily window, may cross midnight) are both
+    optional, at least one is set. With both set, both must match (e.g. winter AND night).
+    A sensor can have several rules; any rule that matches alerts.
+    """
+
     timeout: float
+    months: frozenset[int] | None = None
+    hours: QuietHours | None = None  # (reused window type: here it says when to alert, not when to be quiet)
+
+    def active(self, now: datetime) -> bool:
+        return (self.months is None or now.month in self.months) and (
+            self.hours is None or self.hours.contains(now.time())
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,9 +132,7 @@ class NodeConfig:
     max_sends: int
     repeat_interval: float
     quiet_hours: QuietHours | None = None
-    # Daily times (local clock) at which the buzzer sounds if the sensor is still open; () = off.
-    evening_warning_times: tuple[DailyTime, ...] = ()
-    winter_alert: WinterAlert | None = None  # None = off
+    extra_alerts: tuple[ExtraAlert, ...] = ()  # () = none
 
     @property
     def label(self) -> str:
@@ -199,8 +210,7 @@ class Config:
 # --- sensors (buzzer) -------------------------------------------------------
 
 _SENSOR_SETTINGS = (
-    "payload", "alert_timeout_seconds", "max_sends", "repeat_interval_seconds", "evening_warning",
-    "winter_alert",
+    "payload", "alert_timeout_seconds", "max_sends", "repeat_interval_seconds", "extra_alerts",
 )  # fmt: skip
 
 
@@ -225,25 +235,37 @@ def _optional_number(value: Any, label: str) -> float | None:
     return None if value is None else as_number(value, label)
 
 
-def _parse_evening_warning(value: Any, label: str) -> tuple[DailyTime, ...]:
-    """`{"times": ["HH:MM", ...]}`; null (or absent) = no evening warning."""
+def _parse_extra_alert(value: Any, where: str) -> ExtraAlert:
+    """`{"timeout_seconds": 600, "months": [11, 12, 1, 2, 3], "hours": ["21:00", "06:00"]}`"""
+    obj = as_object(value, where)
+    check_keys(obj, ("timeout_seconds", "months", "hours"), where)
+    timeout = as_positive(obj.get("timeout_seconds"), f"{where}.timeout_seconds")
+    months = hours = None
+    if (raw_months := obj.get("months")) is not None:
+        listed = [
+            as_integer(m, f"{where}.months", minimum=1, maximum=12)
+            for m in as_list(raw_months, f"{where}.months")
+        ]
+        if not listed:
+            raise ConfigError(f"{where}: 'months' needs at least one month (1-12)")
+        if len(set(listed)) != len(listed):
+            raise ConfigError(f"{where}: months must be unique")
+        months = frozenset(listed)
+    if (raw_hours := obj.get("hours")) is not None:
+        try:
+            hours = QuietHours.parse(raw_hours)
+        except ValueError as e:
+            raise ConfigError(f"{where}.hours: {e}") from e
+    if months is None and hours is None:
+        raise ConfigError(f"{where}: give 'months' and/or 'hours' (otherwise use alert_timeout_seconds)")
+    return ExtraAlert(timeout=timeout, months=months, hours=hours)
+
+
+def _parse_extra_alerts(value: Any, label: str) -> tuple[ExtraAlert, ...]:
     if value is None:
         return ()
-    where = f"{label}: evening_warning"
-    obj = as_object(value, where)
-    check_keys(obj, ("times",), where)
-    raw_times = as_list(obj.get("times"), f"{where}.times")
-    if not raw_times:
-        raise ConfigError(f'{where}: "times" needs at least one "HH:MM"')
-    times: list[DailyTime] = []
-    for i, item in enumerate(raw_times):
-        try:
-            times.append(DailyTime(parse_time(item)))
-        except ValueError as e:
-            raise ConfigError(f"{where}.times[{i}]: invalid time: {e}") from e
-    if len({t.time for t in times}) != len(times):
-        raise ConfigError(f"{where}: times must be unique")
-    return tuple(sorted(times, key=lambda t: t.time))
+    where = f"{label}: extra_alerts"
+    return tuple(_parse_extra_alert(item, f"{where}[{i}]") for i, item in enumerate(as_list(value, where)))
 
 
 def _parse_sensor(raw: dict[str, Any], node_id: int, defaults: Mapping[str, Any]) -> NodeConfig:
@@ -273,28 +295,11 @@ def _parse_sensor(raw: dict[str, Any], node_id: int, defaults: Mapping[str, Any]
             pick("repeat_interval_seconds", DEFAULT_REPEAT_INTERVAL), f"{label}: repeat_interval_seconds"
         ),
         quiet_hours=quiet_hours,
-        evening_warning_times=_parse_evening_warning(pick("evening_warning"), label),
-        winter_alert=_parse_winter_alert(pick("winter_alert"), label),
+        extra_alerts=_parse_extra_alerts(pick("extra_alerts"), label),
     )
 
 
-def _parse_winter_alert(value: Any, label: str) -> WinterAlert | None:
-    """`{"months": [11, 12, 1, 2, 3], "timeout_seconds": 600}`; null (or absent) = off."""
-    if value is None:
-        return None
-    where = f"{label}: winter_alert"
-    obj = as_object(value, where)
-    check_keys(obj, ("months", "timeout_seconds"), where)
-    raw_months = as_list(obj.get("months"), f"{where}.months")
-    if not raw_months:
-        raise ConfigError(f"{where}: 'months' needs at least one month (1-12)")
-    months = [as_integer(m, f"{where}.months", minimum=1, maximum=12) for m in raw_months]
-    if len(set(months)) != len(months):
-        raise ConfigError(f"{where}: months must be unique")
-    return WinterAlert(
-        months=frozenset(months),
-        timeout=as_positive(obj.get("timeout_seconds"), f"{where}.timeout_seconds"),
-    )
+
 
 
 # --- thermostats ------------------------------------------------------------

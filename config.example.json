@@ -16,7 +16,10 @@
   "sensors": [
     { "node_id": 12, "name": "Front door" },
     { "node_id": 13, "name": "Bedroom window", "alert_timeout_seconds": 120, "quiet_hours": ["22:00", "07:00"] },
-    { "node_id": 14, "name": "Kitchen window", "evening_warning": { "times": ["21:00", "23:30"] }, "winter_alert": { "months": [11, 12, 1, 2, 3], "timeout_seconds": 600 } }
+    { "node_id": 14, "name": "Kitchen window", "extra_alerts": [
+        { "timeout_seconds": 600, "months": [11, 12, 1, 2, 3] },
+        { "timeout_seconds": 300, "hours": ["21:00", "06:00"] }
+      ] }
   ],
 
   "defaults": {

@@ -1,16 +1,14 @@
 """Core domain logic: when to raise, repeat and cancel alarms.
 
-Three kinds of buzzer alarm per sensor:
+Two kinds of buzzer alarm per sensor:
 
 * the open-too-long alarm (`alert_timeout_seconds`): sensor open for N seconds -> buzzer;
-* the evening warning (`evening_warning.times`): at each configured time of day, a sensor that is
-  still open -> buzzer. It is independent of the first one: it also works with
-  `alert_timeout_seconds: null`, and it is skipped while the first kind of alarm of that sensor is
-  still running (that one is already buzzing, or about to).
-
-* the winter alert (`winter_alert`: months + seconds): sensor open for N seconds, and that moment falls in
-  one of the configured calendar months -> buzzer. Not repeated if the open-too-long alarm has already
-  sounded for this opening.
+* extra alerts (`extra_alerts`, a list of rules; each: seconds + months and/or hours): sensor open for
+  at least N seconds *while the rule's filters match* -> buzzer. Typical: one rule for the winter months
+  ("window open longer than N s in winter") and one for the night hours ("... at night, summer or
+  winter"). A window that has been open since the afternoon sounds when a rule's filters start to match.
+  Independent of the first alarm (works with `alert_timeout_seconds: null`). Rules that
+  become due at the same moment buzz once; a rule is skipped while the buzzer of that sensor is sounding.
 
 Closing the sensor cancels all of them; the open/close cancel gesture cancels all active ones.
 
@@ -22,14 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from time import monotonic
 
-from .config import Config, NodeConfig, WinterAlert
+from .config import Config, NodeConfig
 from .notifier import NotificationError, Notifier
 from .protocol import SensorEvent
-from .schedule import last_due
 from .tasks import KeyedTasks
 
 log = logging.getLogger(__name__)
@@ -44,7 +42,7 @@ class AlarmManager:
         clock: Callable[[], float] = monotonic,
         now: Callable[[], datetime] = datetime.now,
         quiet_poll_interval: float = 60.0,
-        evening_poll_interval: float = 30.0,
+        extra_poll_interval: float = 30.0,
     ) -> None:
         self._nodes = config.nodes
         self._cancel_window = config.cancel_window
@@ -52,48 +50,32 @@ class AlarmManager:
         self._clock = clock
         self._now = now
         self._quiet_poll_interval = quiet_poll_interval
-        self._evening_poll_interval = evening_poll_interval
+        self._extra_poll_interval = extra_poll_interval
 
         self._tasks: KeyedTasks[int] = KeyedTasks()
         self._closed: dict[int, bool] = {}
         self._opened_at: dict[int, float] = {}
-        # Evening warning: the sensor's last known state (kept even for sensors whose
-        # open-too-long alarm is off), one clock-watching task per sensor, and the running warnings.
+        # Extra alerts: the sensor's last known state (kept even for sensors whose open-too-long
+        # alarm is off) and one task per open sensor that watches all of its rules.
         self._is_open: dict[int, bool] = {}
-        self._evening_clocks: KeyedTasks[int] = KeyedTasks()
-        self._evening_warnings: KeyedTasks[int] = KeyedTasks()
-        self._winter: KeyedTasks[int] = KeyedTasks()
-        self._alarmed: set[int] = set()  # sensors whose open-too-long alarm sounded for this opening
+        self._extra: KeyedTasks[int] = KeyedTasks()
+        self._sending: Counter[int] = Counter()  # per sensor: buzzer sequences running right now
 
     # -- public API ----------------------------------------------------------
-
-    def start(self) -> None:
-        """Start the daily clock of every sensor that has an evening warning."""
-        for node in self._nodes.values():
-            if node.evening_warning_times:
-                self._evening_clocks.start(node.node_id, self._watch_evening(node))
 
     def handle_event(self, event: SensorEvent) -> None:
         node = self._nodes.get(event.node_id)
         if node is None:
             log.debug("Ignoring event for unconfigured node %s", event.node_id)
             return
-        if event.is_closed:
-            self._alarmed.discard(node.node_id)
-        if node.evening_warning_times or node.winter_alert is not None:
+        if node.extra_alerts:
             was_open = self._is_open.get(node.node_id)
             self._is_open[node.node_id] = not event.is_closed
             if event.is_closed:
-                if self._evening_warnings.cancel(node.node_id):
-                    log.info("Sensor on %s closed; evening warning stopped.", node.label)
-                if self._winter.cancel(node.node_id):
-                    log.info("Sensor on %s closed; winter alert cancelled.", node.label)
-            elif (
-                node.winter_alert is not None
-                and was_open is not True
-                and node.node_id not in self._winter
-            ):
-                self._winter.start(node.node_id, self._run_winter_alert(node, node.winter_alert))
+                if self._extra.cancel(node.node_id):
+                    log.info("Sensor on %s closed; extra alerts cancelled.", node.label)
+            elif was_open is not True and node.node_id not in self._extra:
+                self._extra.start(node.node_id, self._run_extra_alerts(node))
         if node.alert_timeout is None:
             log.debug("Ignoring event for %s: its alert is switched off.", node.label)
             return
@@ -119,15 +101,12 @@ class AlarmManager:
 
     def cancel_all(self) -> None:
         self._tasks.cancel_all()
-        self._evening_warnings.cancel_all()
-        self._winter.cancel_all()
+        self._extra.cancel_all()
 
     async def aclose(self) -> None:
         await asyncio.gather(
             self._tasks.aclose(),
-            self._evening_warnings.aclose(),
-            self._evening_clocks.aclose(),
-            self._winter.aclose(),
+            self._extra.aclose(),
         )
 
     # -- internals -----------------------------------------------------------
@@ -170,13 +149,20 @@ class AlarmManager:
                 node.label,
                 timeout,
             )
-            self._alarmed.add(node.node_id)
-            await self._send_repeatedly(node)
+            await self._send_sequence(node)
         except asyncio.CancelledError:
             log.info("✅ Timer cancelled for %s.", node.label)
             raise
         except Exception:
             log.exception("Unexpected error in alarm for %s", node.label)
+
+    async def _send_sequence(self, node: NodeConfig) -> None:
+        """`_send_repeatedly`, marking the sensor as "buzzing" meanwhile (extra alerts do not pile on)."""
+        self._sending[node.node_id] += 1
+        try:
+            await self._send_repeatedly(node)
+        finally:
+            self._sending[node.node_id] -= 1
 
     async def _send_repeatedly(self, node: NodeConfig) -> None:
         """Send the payload up to `max_sends` times, `repeat_interval` apart (quiet hours respected)."""
@@ -196,63 +182,34 @@ class AlarmManager:
             if attempt < node.max_sends:
                 await asyncio.sleep(node.repeat_interval)
 
-    # -- evening warning -----------------------------------------------------
+    # -- extra alerts --------------------------------------------------------
 
-    async def _watch_evening(self, node: NodeConfig) -> None:
-        """Poll the wall clock (like the schedules do: DST changes and clock jumps cannot skip a time)."""
-        last = self._now()
-        while True:
-            await asyncio.sleep(self._evening_poll_interval)
-            now = self._now()
-            due = last_due(node.evening_warning_times, last, now)
-            last = now
-            if due is None:
-                continue
-            try:
-                self._evening_check(node, due.time.strftime("%H:%M"))
-            except Exception:
-                log.exception("Unexpected error in the evening check for %s", node.label)
-
-    def _evening_check(self, node: NodeConfig, at: str) -> None:
-        state = self._is_open.get(node.node_id)
-        if state is None:
-            log.warning("Evening check %s for %s: its state is not known yet - no warning.", at, node.label)
-        elif not state:
-            log.info("Evening check %s: %s is closed.", at, node.label)
-        elif node.node_id in self._tasks:
-            log.info(
-                "Evening check %s: %s is open, but its open-too-long alarm is already running.", at, node.label
-            )
-        else:
-            log.warning("🌙 Evening check %s: %s is still OPEN.", at, node.label)
-            self._evening_warnings.start(node.node_id, self._run_evening_warning(node))
-
-    async def _run_evening_warning(self, node: NodeConfig) -> None:
+    async def _run_extra_alerts(self, node: NodeConfig) -> None:
+        """One task per open sensor for all its rules (so rules due together buzz only once)."""
+        opened = self._clock()
+        pending = list(node.extra_alerts)
+        waiting_logged = False
         try:
-            await self._send_repeatedly(node)
+            while pending:
+                elapsed = self._clock() - opened
+                # a rule is due when the sensor was open long enough AND its months/hours match now
+                due = [r for r in pending if elapsed >= r.timeout and r.active(self._now())]
+                if due:
+                    pending = [r for r in pending if r not in due]
+                    if self._sending[node.node_id] > 0:
+                        log.info("Extra alert for %s: the buzzer of this sensor is already sounding.", node.label)
+                    else:
+                        log.warning("🔔 EXTRA ALERT: sensor (%s) is OPEN (months/hours match)!", node.label)
+                        await self._send_sequence(node)
+                    continue
+                not_yet = [r.timeout - elapsed for r in pending if elapsed < r.timeout]
+                if not not_yet and not waiting_logged:
+                    log.info("Extra alert for %s: open long enough, waiting for its months/hours.", node.label)
+                    waiting_logged = True
+                # sleep until the next timeout runs out, but poll the clock for the months/hours filters
+                await asyncio.sleep(min([*not_yet, self._extra_poll_interval]))
         except asyncio.CancelledError:
-            log.info("✅ Evening warning cancelled for %s.", node.label)
+            log.info("✅ Extra alerts cancelled for %s.", node.label)
             raise
         except Exception:
-            log.exception("Unexpected error in the evening warning for %s", node.label)
-
-    # -- winter alert --------------------------------------------------------
-
-    async def _run_winter_alert(self, node: NodeConfig, alert: WinterAlert) -> None:
-        try:
-            await asyncio.sleep(alert.timeout)
-            if (month := self._now().month) not in alert.months:
-                log.info("Winter alert for %s: month %d is not a winter month - no alert.", node.label, month)
-                return
-            if node.node_id in self._alarmed:
-                log.info("Winter alert for %s: its open-too-long alarm has already sounded.", node.label)
-                return
-            log.warning(
-                "❄ WINTER ALERT: sensor (%s) has been OPEN for %g seconds!", node.label, alert.timeout
-            )
-            await self._send_repeatedly(node)
-        except asyncio.CancelledError:
-            log.info("✅ Winter alert cancelled for %s.", node.label)
-            raise
-        except Exception:
-            log.exception("Unexpected error in the winter alert for %s", node.label)
+            log.exception("Unexpected error in the extra alerts for %s", node.label)
