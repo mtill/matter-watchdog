@@ -48,6 +48,9 @@ class AlarmManager:
         if node is None:
             log.debug("Ignoring event for unconfigured node %s", event.node_id)
             return
+        if node.alert_timeout is None:
+            log.debug("Ignoring event for %s: its alert is switched off.", node.label)
+            return
 
         previous = self._closed.get(node.node_id)
         # Snapshots (state re-sync after reconnect) update state but are never a user gesture.
@@ -58,7 +61,7 @@ class AlarmManager:
                 log.info("Sensor on %s closed.", node.label)
         elif previous is not False and node.node_id not in self._tasks:
             log.info("Sensor on %s opened.", node.label)
-            self._tasks.start(node.node_id, self._run_alarm(node))
+            self._tasks.start(node.node_id, self._run_alarm(node, node.alert_timeout))
 
         if is_cancel_gesture:
             log.info(
@@ -105,14 +108,14 @@ class AlarmManager:
                 announced = True
             await asyncio.sleep(min(remaining, self._quiet_poll_interval))
 
-    async def _run_alarm(self, node: NodeConfig) -> None:
+    async def _run_alarm(self, node: NodeConfig, timeout: float) -> None:
         try:
-            await asyncio.sleep(node.alert_timeout)
+            await asyncio.sleep(timeout)
             await self._wait_until_allowed(node)
             log.warning(
                 "🚨 ALERT: sensor (%s) has been OPEN for %g seconds!",
                 node.label,
-                node.alert_timeout,
+                timeout,
             )
             for attempt in range(1, node.max_sends + 1):
                 await self._wait_until_allowed(node)

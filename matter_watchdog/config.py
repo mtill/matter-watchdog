@@ -106,7 +106,7 @@ class NodeConfig:
     node_id: int
     name: str
     payload: str
-    alert_timeout: float
+    alert_timeout: float | None  # seconds open before the buzzer sounds; None = no alert for this sensor
     max_sends: int
     repeat_interval: float
     quiet_hours: QuietHours | None = None
@@ -203,6 +203,11 @@ def _parse_buzzer(raw: Any) -> tuple[BuzzerConfig, float, dict[str, Any]]:
     return buzzer, cancel_window, defaults
 
 
+def _optional_number(value: Any, label: str) -> float | None:
+    """A non-negative number; an explicit null switches the feature off."""
+    return None if value is None else as_number(value, label)
+
+
 def _parse_sensor(raw: dict[str, Any], node_id: int, defaults: Mapping[str, Any]) -> NodeConfig:
     name = as_name(raw, "Sensor", node_id)
     label = f"Sensor {node_id} ({name})"
@@ -222,7 +227,7 @@ def _parse_sensor(raw: dict[str, Any], node_id: int, defaults: Mapping[str, Any]
         node_id=node_id,
         name=name,
         payload=as_ascii(pick("payload"), f"{label}: payload"),
-        alert_timeout=as_number(
+        alert_timeout=_optional_number(
             pick("alert_timeout_seconds", DEFAULT_ALERT_TIMEOUT), f"{label}: alert_timeout_seconds"
         ),
         max_sends=as_integer(pick("max_sends"), f"{label}: max_sends", minimum=1),

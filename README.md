@@ -59,6 +59,9 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
                    "quiet_hours": ["22:00", "07:00"] } ]
 
 - Sensor open for `alert_timeout_seconds` -> send `payload` up to `max_sends` times, `repeat_interval_seconds` apart.
+- `"alert_timeout_seconds": null` switches the alert off for that sensor (or, in `buzzer.defaults`, for all sensors that
+  don't set their own value). Such a sensor is ignored by the buzzer entirely - it also doesn't take part in the
+  open/close cancel gesture - but still works as a window sensor for thermostats and plugs.
   Any of these four settings can be given per sensor; `buzzer.defaults` fills in the rest.
 - Closing the sensor cancels its alarm. Open->close within `cancel_window_seconds` cancels **all** active alarms.
 - `quiet_hours: ["HH:MM","HH:MM"]` delays alerts/sends until the quiet window ends (may cross midnight;
