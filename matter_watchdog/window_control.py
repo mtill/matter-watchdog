@@ -156,14 +156,22 @@ class WindowController:
         while (previous := self._memory.get(thermostat.node_id)) is not None:
             if await self._try_restore(thermostat, previous):
                 return
-            await asyncio.sleep(thermostat.window_repeat_interval)
+            if self._memory.get(thermostat.node_id) == previous:  # failed: retry later
+                await asyncio.sleep(thermostat.window_repeat_interval)
+            # else: a newer value was remembered meanwhile (e.g. by the schedule): write it right away
 
     async def _try_restore(self, thermostat: ThermostatConfig, previous: float) -> bool:
-        """True when finished (restored, or hopeless); False to retry later."""
+        """True when finished (restored, or hopeless); False to retry (later, or at once if the value changed).
+
+        The remembered value is only cleared if it is still `previous`: a schedule entry may have replaced
+        it while the write was in flight, and that newer value must not be lost.
+        """
         try:
             sent = await self._service.set_heating_setpoint(thermostat.node_id, previous)
         except ThermostatError as e:  # e.g. outside the configured range: retrying cannot help
             log.error("Cannot restore %s to %g degC: %s - giving up.", thermostat.label, previous, e)
+            if self._memory.get(thermostat.node_id) != previous:
+                return False
             self._memory.clear(thermostat.node_id)
             return True
         except _TRANSIENT as e:
@@ -171,6 +179,9 @@ class WindowController:
             return False
         except Exception:
             log.exception("Unexpected error restoring %s (will retry)", thermostat.label)
+            return False
+        if self._memory.get(thermostat.node_id) != previous:
+            log.info("%s: remembered setpoint changed during restore; writing the new one.", thermostat.label)
             return False
         self._memory.clear(thermostat.node_id)
         log.info("Windows closed -> %s restored to %g degC.", thermostat.label, sent)

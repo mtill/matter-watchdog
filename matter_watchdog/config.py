@@ -27,6 +27,7 @@ from .device_config import (
     parse_remotes,
 )
 from .quiet_hours import QuietHours
+from .schedule import ScheduleEntry, parse_time
 from .validation import (
     ConfigError,
     as_ascii,
@@ -132,6 +133,8 @@ class ThermostatConfig:
     window_repeat_interval: float = DEFAULT_WINDOW_REPEAT_INTERVAL
     # Write the pre-window setpoint back once all windows are closed again.
     window_restore: bool = True
+    # Daily schedule: at each entry's time the setpoint is set to its value (sorted by time).
+    schedule: tuple[ScheduleEntry, ...] = ()
 
     @property
     def label(self) -> str:
@@ -241,10 +244,30 @@ def _parse_sensor(raw: dict[str, Any], node_id: int, defaults: Mapping[str, Any]
 # --- thermostats ------------------------------------------------------------
 
 
+def _parse_schedule(raw: Any, label: str, min_sp: float, max_sp: float) -> tuple[ScheduleEntry, ...]:
+    entries: list[ScheduleEntry] = []
+    for i, item in enumerate(as_list(raw, f"{label}: schedule")):
+        where = f"{label}: schedule[{i}]"
+        item = as_object(item, where)
+        check_keys(item, ("time", "setpoint"), where)
+        try:
+            at = parse_time(item.get("time"))
+        except ValueError as e:
+            raise ConfigError(f"{where}: invalid time: {e}") from e
+        setpoint = as_number(item.get("setpoint"), f"{where}: setpoint")
+        if not min_sp <= setpoint <= max_sp:
+            raise ConfigError(f"{where}: setpoint {setpoint:g} is outside {min_sp:g}-{max_sp:g} degC")
+        entries.append(ScheduleEntry(at, setpoint))
+    if len({e.time for e in entries}) != len(entries):
+        raise ConfigError(f"{label}: schedule has two entries at the same time")
+    return tuple(sorted(entries, key=lambda e: e.time))
+
+
+
 def _parse_thermostat(raw: dict[str, Any], node_id: int) -> ThermostatConfig:
     name = as_name(raw, "Thermostat", node_id)
     label = f"Thermostat {node_id} ({name})"
-    check_keys(raw, ("node_id", "name", "endpoint", "setpoint", "window"), label)
+    check_keys(raw, ("node_id", "name", "endpoint", "setpoint", "window", "schedule"), label)
 
     setpoint = as_object(raw.get("setpoint"), f"{label}: setpoint")
     check_keys(setpoint, ("min", "max", "step"), f"{label}: setpoint")
@@ -273,6 +296,7 @@ def _parse_thermostat(raw: dict[str, Any], node_id: int) -> ThermostatConfig:
             f"{label}: window.repeat_interval_seconds",
         ),
         window_restore=as_boolean(window.get("restore_setpoint", True), f"{label}: window.restore_setpoint"),
+        schedule=_parse_schedule(raw.get("schedule"), label, min_sp, max_sp),
     )
 
 

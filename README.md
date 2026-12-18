@@ -78,6 +78,23 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
   reports, rounded to `setpoint.step` (default 0.5, halves round up). The CLI talks to matterjs-server directly,
   so it works while the daemon runs. `thermostat status` shows OFFLINE for devices the server cannot reach.
 
+### Schedule
+
+    { "node_id": 21, "name": "Living room",
+      "schedule": [ { "time": "20:00", "setpoint": 5.5 },
+                    { "time": "06:00", "setpoint": 18 } ] }
+
+- Per thermostat, every entry sets the heating setpoint to `setpoint` every day at `time` (`HH:MM`, local time of the
+  machine running the daemon). Entries need unique times and a setpoint within `setpoint.min/max`; rounded to
+  `setpoint.step` like any other write. Without `schedule`, nothing is scheduled. Needs a daemon restart to change.
+- Nothing is applied at daemon start; the thermostat keeps its setpoint until the next entry is due. A failed write
+  is retried every 30 s until it succeeds or a newer entry becomes due.
+- Window open at that moment: the thermostat is not touched; the scheduled value replaces the remembered setpoint, so
+  it is what gets restored when the windows close (with `restore_setpoint: false` it is written right away). If the
+  schedule changes the remembered value while the restore is being written, the newer value is written right after.
+- Our own writes are trusted for 15 s over the device's last report, so a window opening right after a write remembers
+  the value just written, not the stale one.
+
 ### Window-open handling
 
     { "node_id": 21, "name": "Living room",
@@ -252,6 +269,7 @@ websocket frame is logged with a traceback and the daemon keeps running; a faili
               ├─ lights.py / plugs.py  LightTracker + LightService (KAJPLATS), PlugTracker + PlugService (TOFSMYGGA)
               │    └─ commands.py       device_command helper shared by both
               ├─ remote_control.py  RemoteController: BILRESA button events -> light / plug commands
+              ├─ thermostat_schedule.py  ThermostatScheduler: daily setpoints per thermostat (schedule.py = time logic)
               ├─ window_control.py  lower setpoint while windows are open, restore afterwards
               ├─ plug_window_control.py  switch plugs off while windows are open, on again afterwards
               │    └─ state_store.py       remembers the pre-window setpoint / plug state (JSON, survives restarts)

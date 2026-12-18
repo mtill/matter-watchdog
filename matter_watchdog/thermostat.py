@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any, Protocol
 
 from .config import Config, ThermostatConfig
@@ -19,6 +20,9 @@ from .protocol import THERMOSTAT_CLUSTER
 from .tracking import FieldSpecs, FieldTracker, optional_int, optional_number
 
 log = logging.getLogger(__name__)
+
+# How long our own last write is trusted over the tracker, which only learns it when the device reports back.
+_WRITE_TTL = 15.0  # seconds
 
 # Thermostat cluster attribute ids
 ATTR_LOCAL_TEMPERATURE = 0x00
@@ -106,9 +110,13 @@ class ThermostatService:
         self._nodes = config.thermostats
         self._sender = sender
         self._tracker = tracker
+        self._written: dict[int, tuple[float, float]] = {}  # node_id -> (setpoint, monotonic time)
 
     def current_setpoint(self, node_id: int) -> float | None:
-        """Last setpoint reported by the device, if known."""
+        """Setpoint the thermostat has or is about to have: our own recent write, else the device's report."""
+        written = self._written.get(node_id)
+        if written is not None and monotonic() - written[1] < _WRITE_TTL:
+            return written[0]
         state = self._tracker.state(node_id)
         return state.heating_setpoint if state is not None else None
 
@@ -155,5 +163,6 @@ class ThermostatService:
                 "value": round(target * 100),
             },
         )
+        self._written[node_id] = (target, monotonic())
         log.info("%s: heating setpoint write accepted (%.2f degC).", node.label, target)
         return target

@@ -23,6 +23,7 @@ from .plugs import PlugService, PlugTracker
 from .remote_control import RemoteController
 from .state_store import PlugStateMemory, SetpointMemory, StateFile
 from .thermostat import ThermostatService, ThermostatTracker
+from .thermostat_schedule import ThermostatScheduler
 from .window_control import WindowController
 
 log = logging.getLogger(__name__)
@@ -36,11 +37,14 @@ class Daemon:
     plugs: PlugTracker
     summary: str
     connection_monitor: ConnectionMonitor | None = None
+    scheduler: ThermostatScheduler | None = None
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
     def start(self) -> None:
         if self.connection_monitor is not None:
             self.connection_monitor.start()  # the link counts as down until the client connects
+        if self.scheduler is not None:
+            self.scheduler.start()
 
     async def pump(self) -> None:
         """Process events until cancelled."""
@@ -96,9 +100,10 @@ def build_daemon(config: Config) -> Daemon:
     client = MatterClient(config.websocket_url)
 
     state_file = StateFile(config.state_file)
-    window_controller = WindowController(
-        config, ThermostatService(config, client, thermostats), SetpointMemory(state_file)
-    )
+    thermostat_service = ThermostatService(config, client, thermostats)
+    setpoint_memory = SetpointMemory(state_file)
+    window_controller = WindowController(config, thermostat_service, setpoint_memory)
+    scheduler = ThermostatScheduler(config, thermostat_service, setpoint_memory)
     windows = window_controller if window_controller.enabled else None
     plug_service = PlugService(config, client, plug_tracker)
     plug_window_controller = PlugWindowController(config, plug_service, PlugStateMemory(state_file))
@@ -122,10 +127,11 @@ def build_daemon(config: Config) -> Daemon:
         thermostats=thermostats,
         plugs=plug_tracker,
         summary=_summary(config),
+        scheduler=scheduler if scheduler.enabled else None,
         connection_monitor=connection_monitor,
         closers=[
             m.aclose
-            for m in (alarms, windows, plug_windows, remotes, connection_monitor, availability)
+            for m in (alarms, windows, plug_windows, remotes, scheduler, connection_monitor, availability)
             if m is not None
         ],
     )
