@@ -22,9 +22,10 @@ def watched_node_names(config: Config) -> dict[int, str]:
     names.update({light.node_id: light.name for light in config.lights.values()})
     names.update({plug.node_id: plug.name for plug in config.plugs.values()})
     names.update({remote.node_id: remote.name for remote in config.remotes.values()})
-    for thermostat in config.thermostats.values():
-        for sensor_id in thermostat.window_sensors:
-            names.setdefault(sensor_id, f"window sensor {sensor_id}")
+    window_sensors = [s for t in config.thermostats.values() for s in t.window_sensors]
+    window_sensors += [s for p in config.plugs.values() for s in p.window_sensors]
+    for sensor_id in window_sensors:
+        names.setdefault(sensor_id, f"window sensor {sensor_id}")
     names.update({n.node_id: n.name for n in config.nodes.values()})
     return names
 

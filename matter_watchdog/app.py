@@ -18,9 +18,10 @@ from .connection_monitor import ConnectionMonitor
 from .dispatch import EventDispatcher
 from .lights import LightService, LightTracker
 from .notifier import ScriptNotifier, TcpBuzzerNotifier
+from .plug_window_control import PlugWindowController
 from .plugs import PlugService, PlugTracker
 from .remote_control import RemoteController
-from .state_store import SetpointMemory
+from .state_store import PlugStateMemory, SetpointMemory, StateFile
 from .thermostat import ThermostatService, ThermostatTracker
 from .window_control import WindowController
 
@@ -94,18 +95,20 @@ def build_daemon(config: Config) -> Daemon:
     light_tracker = LightTracker(config)
     client = MatterClient(config.websocket_url)
 
+    state_file = StateFile(config.state_file)
     window_controller = WindowController(
-        config, ThermostatService(config, client, thermostats), SetpointMemory(config.state_file)
+        config, ThermostatService(config, client, thermostats), SetpointMemory(state_file)
     )
     windows = window_controller if window_controller.enabled else None
-    remote_controller = RemoteController(
-        config, LightService(config, client, light_tracker), PlugService(config, client, plug_tracker)
-    )
+    plug_service = PlugService(config, client, plug_tracker)
+    plug_window_controller = PlugWindowController(config, plug_service, PlugStateMemory(state_file))
+    plug_windows = plug_window_controller if plug_window_controller.enabled else None
+    remote_controller = RemoteController(config, LightService(config, client, light_tracker), plug_service)
     remotes = remote_controller if remote_controller.enabled else None
     connection_monitor, availability = _build_alerts(config)
 
     dispatcher = EventDispatcher(
-        sensor_handlers=[h.handle_event for h in (alarms, windows) if h is not None],
+        sensor_handlers=[h.handle_event for h in (alarms, windows, plug_windows) if h is not None],
         attribute_handlers=[thermostats.handle_event, light_tracker.handle_event, plug_tracker.handle_event],
         switch_handlers=[remotes.handle_event] if remotes else [],
         availability_handlers=[availability.handle_event] if availability else [],
@@ -121,7 +124,9 @@ def build_daemon(config: Config) -> Daemon:
         summary=_summary(config),
         connection_monitor=connection_monitor,
         closers=[
-            m.aclose for m in (alarms, windows, remotes, connection_monitor, availability) if m is not None
+            m.aclose
+            for m in (alarms, windows, plug_windows, remotes, connection_monitor, availability)
+            if m is not None
         ],
     )
 

@@ -39,10 +39,10 @@ section. Conventions:
 | `buzzer` | TCP buzzer: `host`, `port`, `cancel_window_seconds`, `defaults` for sensors (required with `sensors`) |
 | `sensors` | door/window contact sensors that sound the buzzer |
 | `thermostats` | thermostats: setpoint limits, window-open handling |
-| `lights`, `plugs` | KAJPLATS bulbs, TOFSMYGGA plugs |
+| `lights`, `plugs` | KAJPLATS bulbs, TOFSMYGGA plugs (plugs can also be switched off while a window is open) |
 | `remotes`, `color_presets` | BILRESA remotes and the colour presets they cycle through |
 | `alerts` | e-mail script for "connection lost" / "device offline" |
-| `state_file` | where the pre-window setpoint is remembered |
+| `state_file` | where the pre-window setpoint / plug state is remembered |
 
 At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed; the buzzer is only required for sensors.
 
@@ -92,9 +92,30 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
 - Closed within the delay: nothing was changed, nothing is restored. Unknown previous setpoint: lowered, not restored
   (warning logged). A saved value outside the configured range is dropped with an error instead of retried forever.
 - The remembered setpoint is saved in `state_file` (default `watchdog_state.json` next to `config.json` when any
-  thermostat has window sensors; `null` = memory only), so a **daemon restart while a window is open** still restores
+  thermostat or plug has window sensors; `null` = memory only), so a **daemon restart while a window is open** still restores
   the original value afterwards.
 - A sensor may serve several thermostats; window sensors need not be buzzer `sensors` (any contact sensor node works).
+
+### Switching a plug off while a window is open
+
+    { "node_id": 50, "name": "Garden plug",
+      "window": { "sensors": [12],
+                  "open_delay_seconds": 20,        // default 20
+                  "repeat_interval_seconds": 30,   // default 30, must be > 0
+                  "restore_state": true } }        // default true
+
+Works like the thermostat handling above (same `window` keys, `restore_state` instead of `restore_setpoint`):
+
+- A window counts as open when **any** sensor in `window.sensors` is open. After `open_delay_seconds` the plug is
+  switched **off**, and that command is repeated every `repeat_interval_seconds` - so a plug switched on by hand
+  (or by a remote) while the window is open is switched off again within one interval.
+- When **all** sensors are closed, repetition stops and - if the plug **was on** when it was switched off - it is
+  switched on again (retried until it succeeds, or until a window opens again). A plug that was already off stays off.
+  `restore_state: false` turns off only the switching back on. Needs a daemon restart to change.
+- Closed within the delay: nothing was changed. Unknown plug state at that moment: switched off, not switched on
+  again (warning logged).
+- "Was on" is saved in `state_file` too, so a daemon restart while a window is open still switches the plug on afterwards.
+- A sensor may serve several thermostats and plugs at once; window sensors need not be buzzer `sensors`.
 
 ## Lights, plugs and the remote (KAJPLATS, TOFSMYGGA, BILRESA)
 
@@ -229,7 +250,8 @@ websocket frame is logged with a traceback and the daemon keeps running; a faili
               │    └─ commands.py       device_command helper shared by both
               ├─ remote_control.py  RemoteController: BILRESA button events -> light / plug commands
               ├─ window_control.py  lower setpoint while windows are open, restore afterwards
-              │    └─ state_store.py       remembers the pre-window setpoint (JSON, survives restarts)
+              ├─ plug_window_control.py  switch plugs off while windows are open, on again afterwards
+              │    └─ state_store.py       remembers the pre-window setpoint / plug state (JSON, survives restarts)
               ├─ outage_alerts.py   grace period -> "lost" mail -> "restored" mail (shared)
               │    ├─ connection_monitor.py  the websocket as one outage
               │    └─ availability.py        one outage per offline device
@@ -237,7 +259,7 @@ websocket frame is logged with a traceback and the daemon keeps running; a faili
               ├─ tasks.py        KeyedTasks: one background task per key (used by alarm, window, alerts)
               └─ config.py / device_config.py / validation.py   JSON -> immutable dataclasses, validated once
 
-Domain modules (`alarm`, `thermostat`, `window_control`, `outage_alerts`) know nothing about websockets or sockets and
+Domain modules (`alarm`, `thermostat`, `window_control`, `plug_window_control`, `outage_alerts`) know nothing about websockets or sockets and
 are tested with fakes and fake clocks; `tests/` also has end-to-end tests against a mock matterjs-server.
 
 ## Assumptions to verify against your matterjs-server

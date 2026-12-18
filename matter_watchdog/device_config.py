@@ -29,6 +29,8 @@ from .validation import (
     parse_devices,
 )
 
+DEFAULT_WINDOW_OPEN_DELAY = 20.0  # seconds a window must be open before a thermostat / plug reacts
+DEFAULT_WINDOW_REPEAT_INTERVAL = 30.0  # seconds between repeated commands while a window is open
 DEFAULT_LIGHT_MIN_KELVIN = 2200
 DEFAULT_LIGHT_MAX_KELVIN = 6500
 DEFAULT_SCROLL_STEP_PERCENT = 5.0  # brightness change per scroll notch
@@ -108,6 +110,13 @@ class PlugConfig:
     node_id: int
     name: str
     endpoint: int = 1
+    # Window-open handling: when any of these contact sensors is open for `window_open_delay`
+    # seconds the plug is switched off (and the command repeated every `window_repeat_interval`
+    # seconds) until all are closed; then it is switched on again if it was on and `window_restore`.
+    window_sensors: tuple[int, ...] = ()
+    window_open_delay: float = DEFAULT_WINDOW_OPEN_DELAY
+    window_repeat_interval: float = DEFAULT_WINDOW_REPEAT_INTERVAL
+    window_restore: bool = True
 
     @property
     def label(self) -> str:
@@ -245,8 +254,23 @@ def parse_lights(raw_lights: Any) -> dict[int, LightConfig]:
 def parse_plug(raw: dict[str, Any], node_id: int) -> PlugConfig:
     name = as_name(raw, "Plug", node_id)
     label = f"Plug {node_id} ({name})"
-    check_keys(raw, ("node_id", "name", "endpoint"), label)
-    return PlugConfig(node_id, name, as_integer(raw.get("endpoint", 1), f"{label}: endpoint", minimum=0))
+    check_keys(raw, ("node_id", "name", "endpoint", "window"), label)
+    window = as_object(raw.get("window"), f"{label}: window")
+    check_keys(window, ("sensors", "open_delay_seconds", "repeat_interval_seconds", "restore_state"), f"{label}: window")
+    return PlugConfig(
+        node_id=node_id,
+        name=name,
+        endpoint=as_integer(raw.get("endpoint", 1), f"{label}: endpoint", minimum=0),
+        window_sensors=as_id_list(window.get("sensors"), f"{label}: window", "sensors", "window sensor"),
+        window_open_delay=as_number(
+            window.get("open_delay_seconds", DEFAULT_WINDOW_OPEN_DELAY), f"{label}: window.open_delay_seconds"
+        ),
+        window_repeat_interval=as_positive(
+            window.get("repeat_interval_seconds", DEFAULT_WINDOW_REPEAT_INTERVAL),
+            f"{label}: window.repeat_interval_seconds",
+        ),
+        window_restore=as_boolean(window.get("restore_state", True), f"{label}: window.restore_state"),
+    )
 
 
 def parse_plugs(raw_plugs: Any) -> dict[int, PlugConfig]:
@@ -440,6 +464,8 @@ def parse_remotes(raw_remotes: Any, known: KnownDevices) -> dict[int, RemoteConf
 __all__ = [
     "ACTIONS",
     "DEFAULT_PRESETS",
+    "DEFAULT_WINDOW_OPEN_DELAY",
+    "DEFAULT_WINDOW_REPEAT_INTERVAL",
     "GESTURES",
     "HOLD_ACTIONS",
     "HOLD_MODES",

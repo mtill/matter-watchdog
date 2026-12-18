@@ -37,7 +37,11 @@
   ],
 
   "plugs": [
-    { "node_id": 50, "name": "Garden plug" }
+    {
+      "node_id": 50,
+      "name": "Garden plug",
+      "window": { "sensors": [12], "open_delay_seconds": 20, "repeat_interval_seconds": 30, "restore_state": true }
+    }
   ],
 
   "remotes": [

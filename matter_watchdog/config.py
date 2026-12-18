@@ -15,6 +15,8 @@ from typing import Any
 
 from .device_config import (
     DEFAULT_PRESETS,
+    DEFAULT_WINDOW_OPEN_DELAY,
+    DEFAULT_WINDOW_REPEAT_INTERVAL,
     KnownDevices,
     LightConfig,
     PlugConfig,
@@ -65,8 +67,6 @@ DEFAULT_STATE_FILE = "watchdog_state.json"
 DEFAULT_MIN_SETPOINT = 5.5  # LILJEBAGGE minimum
 DEFAULT_MAX_SETPOINT = 30.0
 DEFAULT_SETPOINT_STEP = 0.5  # LILJEBAGGE resolution
-DEFAULT_WINDOW_OPEN_DELAY = 20.0
-DEFAULT_WINDOW_REPEAT_INTERVAL = 30.0
 
 DEFAULT_SCRIPT_TIMEOUT = 60.0
 DEFAULT_CONNECTION_ALERT_AFTER = 300.0
@@ -173,7 +173,7 @@ class Config:
     cancel_window: float
     nodes: Mapping[int, NodeConfig]
     thermostats: Mapping[int, ThermostatConfig] = field(default_factory=dict)
-    state_file: Path | None = None  # remembers setpoints across restarts while windows are open
+    state_file: Path | None = None  # remembers setpoints / plug states across restarts while windows are open
     alert_script: AlertScript | None = None
     connection_alert: ConnectionAlertConfig | None = None
     node_offline_alert: NodeOfflineConfig | None = None
@@ -393,7 +393,7 @@ def _check_distinct_ids(
     nodes: Mapping[int, Any],
     thermostats: Mapping[int, ThermostatConfig],
     lights: Mapping[int, Any],
-    plugs: Mapping[int, Any],
+    plugs: Mapping[int, PlugConfig],
     remotes: Mapping[int, Any],
 ) -> None:
     """One node id is one physical device: it cannot be two kinds of device."""
@@ -414,6 +414,10 @@ def _check_distinct_ids(
             raise ConfigError(
                 f"{thermostat.label}: window.sensors {sorted(clash)} are thermostats, not sensors."
             )
+    for plug in plugs.values():
+        for kind, ids in groups.items():
+            if kind != "sensor" and (clash := set(plug.window_sensors) & set(ids)):
+                raise ConfigError(f"{plug.label}: window.sensors {sorted(clash)} are {kind}s, not sensors.")
 
 
 def parse_config(raw: Any, base_dir: Path | None = None) -> Config:
@@ -457,7 +461,10 @@ def parse_config(raw: Any, base_dir: Path | None = None) -> Config:
         state_file=_parse_path(
             raw,
             "state_file",
-            DEFAULT_STATE_FILE if any(t.window_sensors for t in thermostats.values()) else None,
+            DEFAULT_STATE_FILE
+            if any(t.window_sensors for t in thermostats.values())
+            or any(p.window_sensors for p in plugs.values())
+            else None,
             base_dir,
         ),
         alert_script=alert_script,
