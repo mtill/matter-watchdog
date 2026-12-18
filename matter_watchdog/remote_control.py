@@ -260,6 +260,8 @@ class RemoteController:
             await self._switch(binding, action)
         elif action in ("next_color", "previous_color"):
             await self._cycle_color(binding, key, forward=action == "next_color")
+        elif action == "reset":
+            await gather_all(self._lights.reset(i) for i in binding.lights)
         else:
             await self._dim(binding, action)
 

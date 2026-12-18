@@ -28,7 +28,12 @@
   ],
 
   "lights": [
-    { "node_id": 40, "name": "Living room bulb", "kelvin": { "min": 2200, "max": 6500 } }
+    {
+      "node_id": 40,
+      "name": "Living room bulb",
+      "kelvin": { "min": 2200, "max": 6500 },
+      "default": { "brightness_percent": 60, "kelvin": 2700 }
+    }
   ],
 
   "plugs": [
@@ -44,7 +49,7 @@
         {
           "channel": 1,
           "lights": [40],
-          "press": { "long": "brightness_down" },
+          "press": { "double": "reset", "long": "brightness_down" },
           "hold": { "mode": "move", "rate_percent_per_second": 40 }
         },
         {

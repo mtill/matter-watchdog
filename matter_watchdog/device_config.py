@@ -21,6 +21,7 @@ from .validation import (
     as_integer,
     as_list,
     as_name,
+    as_number,
     as_object,
     as_positive,
     as_string,
@@ -47,6 +48,7 @@ ACTIONS = frozenset(
         "cooler",
         "next_color",
         "previous_color",
+        "reset",
     }
 )
 HOLD_ACTIONS = frozenset({"brightness_up", "brightness_down", "warmer", "cooler"})  # repeat while held
@@ -78,12 +80,21 @@ DEFAULT_PRESETS = (
 
 
 @dataclass(frozen=True, slots=True)
+class LightDefault:
+    """What the `reset` action switches a light back to: a brightness and/or a colour (white or rgb)."""
+
+    brightness_percent: float | None = None
+    color: ColorPreset | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LightConfig:
     node_id: int
     name: str
     endpoint: int = 1
     min_kelvin: int = DEFAULT_LIGHT_MIN_KELVIN
     max_kelvin: int = DEFAULT_LIGHT_MAX_KELVIN
+    default: LightDefault | None = None
 
     @property
     def label(self) -> str:
@@ -178,10 +189,36 @@ def parse_presets(raw: Any, label: str) -> tuple[ColorPreset, ...]:
 # --- lights -----------------------------------------------------------------
 
 
+def _parse_default(raw: Any, label: str, min_kelvin: int, max_kelvin: int) -> LightDefault | None:
+    if raw is None:
+        return None
+    where = f"{label}: default"
+    default = as_object(raw, where)
+    check_keys(default, ("brightness_percent", "kelvin", "rgb"), where)
+    if "kelvin" in default and "rgb" in default:
+        raise ConfigError(f"{where}: give only one of 'kelvin' or 'rgb'")
+    brightness = None
+    if "brightness_percent" in default:
+        brightness = as_number(default["brightness_percent"], f"{where}.brightness_percent")
+        if not 1 <= brightness <= 100:
+            raise ConfigError(f"{where}.brightness_percent must be between 1 and 100, got {brightness:g}")
+    color = None
+    if "kelvin" in default:
+        kelvin = as_integer(default["kelvin"], f"{where}.kelvin", minimum=1000)
+        if not min_kelvin <= kelvin <= max_kelvin:
+            raise ConfigError(f"{where}.kelvin {kelvin} is outside the light's {min_kelvin}-{max_kelvin} K")
+        color = ColorPreset("default", kelvin=kelvin)
+    elif "rgb" in default:
+        color = ColorPreset("default", rgb=parse_rgb(as_string(default["rgb"], f"{where}.rgb"), f"{where}.rgb"))
+    if brightness is None and color is None:
+        raise ConfigError(f"{where}: give at least one of brightness_percent, kelvin or rgb")
+    return LightDefault(brightness, color)
+
+
 def parse_light(raw: dict[str, Any], node_id: int) -> LightConfig:
     name = as_name(raw, "Light", node_id)
     label = f"Light {node_id} ({name})"
-    check_keys(raw, ("node_id", "name", "endpoint", "kelvin"), label)
+    check_keys(raw, ("node_id", "name", "endpoint", "kelvin", "default"), label)
     kelvin = as_object(raw.get("kelvin"), f"{label}: kelvin")
     check_keys(kelvin, ("min", "max"), f"{label}: kelvin")
     min_kelvin = as_integer(kelvin.get("min", DEFAULT_LIGHT_MIN_KELVIN), f"{label}: kelvin.min", minimum=1000)
@@ -194,6 +231,7 @@ def parse_light(raw: dict[str, Any], node_id: int) -> LightConfig:
         endpoint=as_integer(raw.get("endpoint", 1), f"{label}: endpoint", minimum=0),
         min_kelvin=min_kelvin,
         max_kelvin=max_kelvin,
+        default=_parse_default(raw.get("default"), label, min_kelvin, max_kelvin),
     )
 
 
@@ -273,11 +311,19 @@ def _parse_button(
     hold_mode = hold.get("mode", "step")
     if hold_mode not in HOLD_MODES:
         raise ConfigError(f"{label}: hold.mode must be one of {', '.join(HOLD_MODES)}, got {hold_mode!r}")
+    actions = _parse_actions(raw.get("press"), defaults, label)
+    if "reset" in actions.values():
+        missing = [i for i in lights if known.lights[i].default is None]
+        if not lights or missing:
+            raise ConfigError(
+                f"{label}: the 'reset' action needs a 'default' on every controlled light"
+                + (f" (missing on {', '.join(map(str, missing))})" if missing else " (no lights here)")
+            )
     return ButtonBinding(
         endpoint=endpoint,
         lights=lights,
         plugs=plugs,
-        actions=_parse_actions(raw.get("press"), defaults, label),
+        actions=actions,
         presets=(
             parse_presets(raw["color_presets"], f"{label}: color_presets")
             if "color_presets" in raw
@@ -401,6 +447,7 @@ __all__ = [
     "ColorPreset",
     "KnownDevices",
     "LightConfig",
+    "LightDefault",
     "PlugConfig",
     "RemoteConfig",
     "WheelBinding",

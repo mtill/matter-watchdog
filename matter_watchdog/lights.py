@@ -206,6 +206,20 @@ class LightService:
             },
         )
 
+    async def reset(self, node_id: int) -> None:
+        """Back to the light's configured `default` (colour first, then brightness; turns the light on).
+
+        One command after the other: a second command sent while the first is still in flight
+        can abort it.
+        """
+        light = self._light(node_id)
+        if light.default is None:
+            raise LightError(f"{light.label}: no 'default' configured to reset to.")
+        if light.default.color is not None:
+            await self.apply_preset(node_id, light.default.color)
+        if light.default.brightness_percent is not None:
+            await self.set_brightness(node_id, light.default.brightness_percent)
+
     # -- absolute colour ---------------------------------------------------------
 
     async def set_color_temperature(self, node_id: int, kelvin: float) -> None:

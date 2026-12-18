@@ -122,7 +122,7 @@ way, press; by default channel *c* uses endpoints 3c-2, 3c-1, 3c):
 | triple press | previous colour preset | `press.triple` |
 | long press | nothing | `press.long` |
 
-Actions: `toggle`, `on`, `off`, `brightness_up`, `brightness_down`, `warmer`, `cooler`, `next_color`, `previous_color`, `none`.
+Actions: `toggle`, `on`, `off`, `brightness_up`, `brightness_down`, `warmer`, `cooler`, `next_color`, `previous_color`, `reset`, `none`.
 A long press with a dimming action (`brightness_up/down`, `warmer`, `cooler`) keeps dimming while the button is held.
 How is set per channel/button with `hold`:
 
@@ -145,6 +145,16 @@ For the **two-button BILRESA** use `"type": "dual_button"` and a `buttons` list 
 - **Toggle acts on the group:** with several devices on a channel, a press turns everything off if anything is on,
   otherwise everything on - a mixed group does not stay mixed. Brightness and colour only affect lights; plugs follow
   on/off/toggle.
+- **Back to a default look** (`reset`): give each light the brightness and colour it should return to, then bind the
+  action to a gesture, e.g. double press:
+
+      "lights":  [ { "node_id": 40, "default": { "brightness_percent": 60, "kelvin": 2700 } } ],      // or "rgb": "#ff8800"
+      "remotes": [ { ..., "channels": [ { "channel": 1, "lights": [40], "press": { "double": "reset" } } ] } ]
+
+  `default` takes `brightness_percent` (1-100) and/or one of `kelvin` (within the light's range) / `rgb`; whatever is left
+  out stays as it is. The light is switched on if needed; the colour is sent first, then the brightness, one after the
+  other. Plugs on the same channel are not affected. `reset` needs a `default` on every light of the channel or button
+  (checked at startup). Using it on double press replaces that gesture's default action, `next_color`.
 - **Colour presets** (`next_color` / `previous_color`): by default IKEA's four whites (2200, 2700, 4000, 6500 K) then red,
   green, blue. Override globally with `"color_presets": [{"name": "warm", "kelvin": 2700}, {"name": "orange", "rgb": "#ff8800"}]`
   or per channel/button with `"color_presets"` (each preset has exactly one of `kelvin` or `rgb`).
