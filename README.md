@@ -123,7 +123,17 @@ way, press; by default channel *c* uses endpoints 3c-2, 3c-1, 3c):
 | long press | nothing | `press.long` |
 
 Actions: `toggle`, `on`, `off`, `brightness_up`, `brightness_down`, `warmer`, `cooler`, `next_color`, `previous_color`, `none`.
-A long press with a dimming action (`brightness_up/down`, `warmer`, `cooler`) repeats while the button is held.
+A long press with a dimming action (`brightness_up/down`, `warmer`, `cooler`) keeps dimming while the button is held.
+How is set per channel/button with `hold`:
+
+    "hold": { "mode": "step",                    // "step" (default) or "move"
+              "rate_percent_per_second": 40 }    // "move" only, default 40
+
+- `"step"`: the daemon sends one small step every 0.3 s until the button is released.
+- `"move"`: **one** LevelControl `Move` command when the hold starts and **one** `Stop` on release (or after 15 s if the
+  release is lost) - smoother, and far less traffic to the bulb, so commands cannot abort each other on a busy Thread
+  link. Only for `brightness_up` / `brightness_down` (up switches the light on, down stops at the minimum);
+  `warmer` / `cooler` always step. If a bulb ignores `Stop`, it still ends at its minimum/maximum - switch back to `"step"`.
 The single press arrives about a second after the click - the remote waits to see whether a double press follows.
 For the **two-button BILRESA** use `"type": "dual_button"` and a `buttons` list instead of `channels`:
 `"buttons": [ { "button": 1, "lights": [40] }, { "button": 2, "lights": [40] } ]` (defaults: button 1 = on / hold

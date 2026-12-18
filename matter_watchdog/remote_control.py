@@ -14,7 +14,8 @@ Scroll wheel (per direction endpoint)
 Press button (single endpoint)
     MultiPressComplete carries the number of presses: 1 = single, 2 = double, 3 = triple. LongPress is
     the long press. Each gesture runs the configured action; a long press with a dimming action keeps
-    repeating while the button is held (until LongRelease).
+    dimming while the button is held (until LongRelease): by repeated steps, or - hold mode 'move' for
+    brightness - by one Move command at the start and one Stop at the release.
 """
 
 from __future__ import annotations
@@ -162,8 +163,13 @@ class RemoteController:
         if action == "none":
             return
         if action in HOLD_ACTIONS:
-            log.info("%s endpoint %d: long press -> %s (while held)", self._names[key[0]], key[1], action)
-            self._tasks.start(("hold", *key), self._hold(binding, key, action))
+            move = binding.hold_mode == "move" and action in ("brightness_up", "brightness_down")
+            log.info(
+                "%s endpoint %d: long press -> %s (while held, %s)",
+                self._names[key[0]], key[1], action, "move" if move else "step",
+            )  # fmt: skip
+            hold = self._hold_move(binding, key, action) if move else self._hold(binding, key, action)
+            self._tasks.start(("hold", *key), hold)
         else:
             self._run_action(binding, key, "long")
 
@@ -206,6 +212,26 @@ class RemoteController:
         while loop.time() < deadline:
             await self._guard(f"{self._names[key[0]]}: hold -> {action}", self._perform(binding, key, action))
             await asyncio.sleep(self._hold_repeat)
+
+    async def _hold_move(self, binding: ButtonBinding, key: _Key, action: str) -> None:
+        """Hold mode 'move': one Move command when the hold starts, one Stop when it ends.
+
+        The task is cancelled on LongRelease (or by the safety timeout, if the release never arrives);
+        either way the lights are stopped where they are.
+        """
+        owner = self._names[key[0]]
+        up = action == "brightness_up"
+        try:
+            await self._guard(
+                f"{owner}: hold -> {action} (start)",
+                gather_all(self._lights.start_dimming(i, up, binding.hold_rate_percent) for i in binding.lights),
+            )
+            await asyncio.sleep(self._hold_timeout)
+        finally:
+            await self._guard(
+                f"{owner}: hold -> {action} (stop)",
+                gather_all(self._lights.stop_dimming(i) for i in binding.lights),
+            )
 
     def _is_on(self, binding: ButtonBinding) -> bool | None:
         """Whether the controlled devices count as on: any known-on device makes the group on.

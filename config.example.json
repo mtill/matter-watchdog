@@ -41,7 +41,12 @@
       "name": "Living room remote",
       "type": "scroll_wheel",
       "channels": [
-        { "channel": 1, "lights": [40] },
+        {
+          "channel": 1,
+          "lights": [40],
+          "press": { "long": "brightness_down" },
+          "hold": { "mode": "move", "rate_percent_per_second": 40 }
+        },
         {
           "channel": 2,
           "lights": [40],

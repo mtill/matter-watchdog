@@ -32,6 +32,7 @@ DEFAULT_LIGHT_MIN_KELVIN = 2200
 DEFAULT_LIGHT_MAX_KELVIN = 6500
 DEFAULT_SCROLL_STEP_PERCENT = 5.0  # brightness change per scroll notch
 DEFAULT_SCROLL_STEP_MIREDS = 15  # colour temperature change per notch (about 1/20 of the range)
+DEFAULT_HOLD_RATE_PERCENT = 40.0  # brightness change per second while a button is held (hold mode 'move')
 
 GESTURES = ("single", "double", "triple", "long")
 ACTIONS = frozenset(
@@ -50,6 +51,7 @@ ACTIONS = frozenset(
 )
 HOLD_ACTIONS = frozenset({"brightness_up", "brightness_down", "warmer", "cooler"})  # repeat while held
 SCROLL_MODES = ("brightness", "color_temperature")
+HOLD_MODES = ("step", "move")  # how a held dimming button changes the brightness: repeated steps / one Move + Stop
 REMOTE_TYPES = ("scroll_wheel", "dual_button")
 
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
@@ -110,6 +112,8 @@ class ButtonBinding:
     actions: Mapping[str, str]  # gesture -> action
     presets: tuple[ColorPreset, ...]
     plugs: tuple[int, ...] = ()  # only the on/off actions apply to plugs
+    hold_mode: str = "step"  # one of HOLD_MODES; applies to a held brightness_up / brightness_down
+    hold_rate_percent: float = DEFAULT_HOLD_RATE_PERCENT  # per second, hold_mode 'move' only
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,6 +268,11 @@ def _parse_button(
     endpoint: int, raw: Mapping[str, Any], defaults: Mapping[str, str], label: str, known: KnownDevices
 ) -> ButtonBinding:
     lights, plugs = _parse_targets(raw, label, known.lights, known.plugs)
+    hold = as_object(raw.get("hold"), f"{label}: hold")
+    check_keys(hold, ("mode", "rate_percent_per_second"), f"{label}: hold")
+    hold_mode = hold.get("mode", "step")
+    if hold_mode not in HOLD_MODES:
+        raise ConfigError(f"{label}: hold.mode must be one of {', '.join(HOLD_MODES)}, got {hold_mode!r}")
     return ButtonBinding(
         endpoint=endpoint,
         lights=lights,
@@ -274,13 +283,20 @@ def _parse_button(
             if "color_presets" in raw
             else known.presets
         ),
+        hold_mode=hold_mode,
+        hold_rate_percent=as_positive(
+            hold.get("rate_percent_per_second", DEFAULT_HOLD_RATE_PERCENT),
+            f"{label}: hold.rate_percent_per_second",
+        ),
     )
 
 
 def _parse_channel(
     channel: int, raw: Mapping[str, Any], label: str, known: KnownDevices
 ) -> tuple[WheelBinding, ButtonBinding]:
-    check_keys(raw, ("channel", "lights", "plugs", "scroll", "press", "color_presets", "endpoints"), label)
+    check_keys(
+        raw, ("channel", "lights", "plugs", "scroll", "press", "hold", "color_presets", "endpoints"), label
+    )
     scroll = as_object(raw.get("scroll"), f"{label}: scroll")
     check_keys(scroll, ("mode", "step_percent", "step_mireds", "reversed"), f"{label}: scroll")
 
@@ -359,7 +375,9 @@ def parse_remote(raw: dict[str, Any], node_id: int, known: KnownDevices) -> Remo
             raise ConfigError(f"{label}: configure at least one entry in 'buttons' (1-2)")
         for number, button_raw in entries:
             where = f"{label} button {number}"
-            check_keys(button_raw, ("button", "endpoint", "lights", "plugs", "press", "color_presets"), where)
+            check_keys(
+                button_raw, ("button", "endpoint", "lights", "plugs", "press", "hold", "color_presets"), where
+            )
             endpoint = as_integer(button_raw.get("endpoint", number), f"{where}: endpoint", minimum=0)
             buttons.append(_parse_button(endpoint, button_raw, _DUAL_BUTTON_DEFAULTS[number], where, known))
 
@@ -378,6 +396,7 @@ __all__ = [
     "DEFAULT_PRESETS",
     "GESTURES",
     "HOLD_ACTIONS",
+    "HOLD_MODES",
     "ButtonBinding",
     "ColorPreset",
     "KnownDevices",

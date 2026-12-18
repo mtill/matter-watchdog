@@ -168,6 +168,23 @@ class LightService:
             self._light(node_id), LEVEL_CONTROL_CLUSTER, "StepWithOnOff" if steps > 0 else "Step", payload
         )
 
+    async def start_dimming(self, node_id: int, up: bool, rate_percent_per_second: float) -> None:
+        """Change the brightness continuously (Move) until `stop_dimming`; a held button's one command.
+
+        Brighter also switches the light on; dimmer stops at the minimum and never switches it off.
+        """
+        rate = max(1, min(MAX_LEVEL, round(MAX_LEVEL * rate_percent_per_second / 100)))  # levels per second
+        payload = {"moveMode": STEP_UP if up else STEP_DOWN, "rate": rate, "optionsMask": 0, "optionsOverride": 0}
+        await self._command(
+            self._light(node_id), LEVEL_CONTROL_CLUSTER, "MoveWithOnOff" if up else "Move", payload
+        )
+
+    async def stop_dimming(self, node_id: int) -> None:
+        """End a `start_dimming` at the current level."""
+        await self._command(
+            self._light(node_id), LEVEL_CONTROL_CLUSTER, "Stop", {"optionsMask": 0, "optionsOverride": 0}
+        )
+
     async def step_color_temperature(self, node_id: int, steps: int, step_mireds: int) -> None:
         """`steps` notches cooler (positive) or warmer (negative), within the bulb's range."""
         if steps == 0:
