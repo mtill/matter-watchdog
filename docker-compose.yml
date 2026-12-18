@@ -25,6 +25,7 @@ services:
     container_name: matterjs-server
     restart: unless-stopped
     network_mode: host
+    #privileged: true
     volumes:
       - ./data:/data
       - /var/run/dbus:/var/run/dbus
