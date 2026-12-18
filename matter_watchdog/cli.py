@@ -3,7 +3,6 @@
 python -m matter_watchdog [run]
 python -m matter_watchdog thermostat status
 python -m matter_watchdog thermostat set NODE CELSIUS
-python -m matter_watchdog thermostat history [NODE] [--since 24h] [--csv]
 """
 
 from __future__ import annotations
@@ -16,14 +15,13 @@ from pathlib import Path
 
 import websockets
 
-from .app import run
-from .client import Connection, MatterCommandError, NotConnectedError, connect
 from . import cli_lights, cli_plugs
-from .cli_history import add_history_arguments, print_history
+from .app import run
+from .cli_common import load_tracker
+from .client import MatterCommandError, NotConnectedError, connect
 from .config import Config, ConfigError, load_config
 from .lights import LightError
 from .plugs import PlugError
-from .protocol import AttributeUpdate, NodeAvailability, events_from_snapshot
 from .thermostat import ThermostatError, ThermostatService, ThermostatTracker
 
 
@@ -46,25 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
     set_parser = actions.add_parser("set", help="set the heating setpoint")
     set_parser.add_argument("node", type=int)
     set_parser.add_argument("celsius", type=float)
-    add_history_arguments(
-        actions.add_parser("history", help="show recorded history"),
-        ["temperature", "heating_setpoint", "system_mode", "heating_demand"],
-    )
     cli_lights.add_parsers(sub)
     cli_plugs.add_parsers(sub)
     return parser
-
-
-async def _load_tracker(config: Config, connection: Connection) -> tuple[ThermostatTracker, set[int]]:
-    """Current thermostat state from the server, plus the ids of nodes it reports as offline."""
-    tracker = ThermostatTracker(config)
-    offline: set[int] = set()
-    for event in events_from_snapshot(await connection.request("get_nodes")):
-        if isinstance(event, AttributeUpdate):
-            tracker.handle_event(event)
-        elif isinstance(event, NodeAvailability) and not event.available:
-            offline.add(event.node_id)
-    return tracker, offline
 
 
 def _fmt(value: float | None, suffix: str = "") -> str:
@@ -73,7 +55,7 @@ def _fmt(value: float | None, suffix: str = "") -> str:
 
 async def _status(config: Config) -> int:
     async with connect(config.websocket_url) as connection:
-        tracker, offline = await _load_tracker(config, connection)
+        tracker, offline = await load_tracker(ThermostatTracker(config), connection)
     print(f"{'node':>5}  {'name':<20} {'temp':>8} {'setpoint':>9}  {'mode':<8} demand")
     for node in config.thermostats.values():
         state = tracker.state(node.node_id)
@@ -93,7 +75,7 @@ async def _status(config: Config) -> int:
 
 async def _set(config: Config, node_id: int, celsius: float) -> int:
     async with connect(config.websocket_url) as connection:
-        tracker, _ = await _load_tracker(config, connection)
+        tracker, _ = await load_tracker(ThermostatTracker(config), connection)
         service = ThermostatService(config, connection, tracker)
         sent = await service.set_heating_setpoint(node_id, celsius)
     note = f" (rounded from {celsius:g})" if sent != celsius else ""
@@ -110,13 +92,7 @@ def _dispatch(command: str, args: argparse.Namespace, config: Config) -> int:
     if command == "remote":
         return asyncio.run(cli_lights.run_remote(config, args))
     if command == "plug":
-        return (
-            cli_plugs.run_history(config, args)
-            if args.action == "history"
-            else asyncio.run(cli_plugs.run_plug(config, args))
-        )
-    if args.action == "history":
-        return print_history(config.history_file, "thermostat_history_file", args)
+        return asyncio.run(cli_plugs.run_plug(config, args))
     if args.action == "status":
         return asyncio.run(_status(config))
     return asyncio.run(_set(config, args.node, args.celsius))

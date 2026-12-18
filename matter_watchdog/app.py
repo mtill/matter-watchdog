@@ -9,7 +9,6 @@ import shutil
 import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from .alarm import AlarmManager
 from .availability import AvailabilityMonitor, watched_node_names
@@ -17,7 +16,6 @@ from .client import MatterClient
 from .config import Config
 from .connection_monitor import ConnectionMonitor
 from .dispatch import EventDispatcher
-from .history import JsonlHistory
 from .lights import LightService, LightTracker
 from .notifier import ScriptNotifier, TcpBuzzerNotifier
 from .plugs import PlugService, PlugTracker
@@ -51,23 +49,15 @@ class Daemon:
     async def close(self) -> None:
         for close in self.closers:
             await close()
-        self.thermostats.flush()
-        self.plugs.flush()
-
-
-def _build_history(config: Config, path: Path | None) -> JsonlHistory | None:
-    if path is None:
-        return None
-    return JsonlHistory(path, max_bytes=config.history_max_bytes, backups=config.history_backups)
 
 
 def _build_alerts(config: Config) -> tuple[ConnectionMonitor | None, AvailabilityMonitor | None]:
-    """The e-mail alerts (connection lost, device offline); both need `alert_script`."""
+    """The e-mail alerts (connection lost, device offline); both need `alerts.script`."""
     script = config.alert_script
     if script is None:
         return None, None
     if shutil.which(script.command[0]) is None:
-        log.error("alert_script %r was not found or is not executable - alerts will fail!", script.command[0])
+        log.error("alerts.script %r was not found or is not executable - alerts will fail!", script.command[0])
     notifier = ScriptNotifier(script.command, script.timeout)
     connection = (
         ConnectionMonitor(config.connection_alert, notifier, config.websocket_url)
@@ -99,8 +89,8 @@ def _summary(config: Config) -> str:
 def build_daemon(config: Config) -> Daemon:
     notifier = TcpBuzzerNotifier(config.buzzer.host, config.buzzer.port) if config.buzzer else None
     alarms = AlarmManager(config, notifier) if config.nodes and notifier else None
-    thermostats = ThermostatTracker(config, _build_history(config, config.history_file))
-    plug_tracker = PlugTracker(config, _build_history(config, config.plug_history_file))
+    thermostats = ThermostatTracker(config)
+    plug_tracker = PlugTracker(config)
     light_tracker = LightTracker(config)
     client = MatterClient(config.websocket_url)
 

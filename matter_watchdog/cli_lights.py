@@ -13,11 +13,12 @@ import asyncio
 import contextlib
 from datetime import datetime
 
-from .client import Connection, connect
+from .cli_common import load_tracker
+from .client import connect
 from .config import Config
 from .device_config import parse_rgb
 from .lights import LightError, LightService, LightTracker
-from .protocol import SWITCH_EVENT_NAMES, AttributeUpdate, NodeAvailability, SwitchEvent, events_from_snapshot
+from .protocol import SWITCH_EVENT_NAMES, SwitchEvent
 from .validation import ConfigError
 
 
@@ -45,17 +46,6 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     monitor.add_argument("--duration", type=float, metavar="SECONDS", help="stop after this long")
 
 
-async def _load(config: Config, connection: Connection) -> tuple[LightTracker, set[int]]:
-    tracker = LightTracker(config)
-    offline: set[int] = set()
-    for event in events_from_snapshot(await connection.request("get_nodes")):
-        if isinstance(event, AttributeUpdate):
-            tracker.handle_event(event)
-        elif isinstance(event, NodeAvailability) and not event.available:
-            offline.add(event.node_id)
-    return tracker, offline
-
-
 def _status_line(config: Config, tracker: LightTracker, offline: set[int], node_id: int) -> str:
     light = config.lights[node_id]
     head = f"{node_id:>5}  {light.name:<20}"
@@ -74,7 +64,7 @@ def _status_line(config: Config, tracker: LightTracker, offline: set[int], node_
 
 async def run_light(config: Config, args: argparse.Namespace) -> int:
     async with connect(config.websocket_url) as connection:
-        tracker, offline = await _load(config, connection)
+        tracker, offline = await load_tracker(LightTracker(config), connection)
         if args.action == "status":
             print(f"{'node':>5}  {'name':<20} {'state':<4} {'bright':>6} {'white':>8}  mode")
             for node_id in config.lights:

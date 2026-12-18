@@ -2,20 +2,16 @@
 
 matter-watchdog plug status
 matter-watchdog plug on|off|toggle NODE
-matter-watchdog plug history [NODE] [--since 24h] [--metric power_w] [--csv]
 """
 
 from __future__ import annotations
 
 import argparse
 
-from .cli_history import add_history_arguments, print_history
-from .client import Connection, connect
+from .cli_common import load_tracker
+from .client import connect
 from .config import Config
 from .plugs import PlugError, PlugService, PlugState, PlugTracker
-from .protocol import AttributeUpdate, NodeAvailability, events_from_snapshot
-
-PLUG_METRICS = ["on", "power_w", "voltage_v", "current_a", "energy_kwh"]
 
 
 def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -24,18 +20,6 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     actions.add_parser("status", help="show state, power, voltage, current and energy")
     for name, text in (("on", "switch a plug on"), ("off", "switch a plug off"), ("toggle", "toggle a plug")):
         actions.add_parser(name, help=text).add_argument("node", type=int)
-    add_history_arguments(actions.add_parser("history", help="show recorded measurements"), PLUG_METRICS)
-
-
-async def _load(config: Config, connection: Connection) -> tuple[PlugTracker, set[int]]:
-    tracker = PlugTracker(config)
-    offline: set[int] = set()
-    for event in events_from_snapshot(await connection.request("get_nodes")):
-        if isinstance(event, AttributeUpdate):
-            tracker.handle_event(event)
-        elif isinstance(event, NodeAvailability) and not event.available:
-            offline.add(event.node_id)
-    return tracker, offline
 
 
 def _value(number: float | None, unit: str) -> str:
@@ -57,7 +41,7 @@ def _status_line(name: str, node_id: int, state: PlugState | None, offline: bool
 
 async def run_plug(config: Config, args: argparse.Namespace) -> int:
     async with connect(config.websocket_url) as connection:
-        tracker, offline = await _load(config, connection)
+        tracker, offline = await load_tracker(PlugTracker(config), connection)
         if args.action == "status":
             columns = ("node", "name", "state", "power", "voltage", "current", "energy")
             print(
@@ -79,7 +63,3 @@ async def run_plug(config: Config, args: argparse.Namespace) -> int:
         await operation(args.node)
     print(f"Sent to plug {args.node}.")
     return 0
-
-
-def run_history(config: Config, args: argparse.Namespace) -> int:
-    return print_history(config.plug_history_file, "plug_history_file", args)

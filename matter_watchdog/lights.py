@@ -11,8 +11,7 @@ Temperatures: Matter uses mireds (1,000,000 / kelvin); this module speaks kelvin
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from .commands import send_device_command
@@ -22,9 +21,9 @@ from .protocol import (
     COLOR_CONTROL_CLUSTER,
     LEVEL_CONTROL_CLUSTER,
     ONOFF_CLUSTER,
-    AttributeUpdate,
 )
 from .thermostat import CommandSender
+from .tracking import FieldSpecs, FieldTracker, optional_bool, optional_int
 
 log = logging.getLogger(__name__)
 
@@ -91,54 +90,23 @@ class LightState:
         return None if not self.mireds else mireds_to_kelvin(self.mireds)
 
 
-def _boolean(value: Any) -> bool | None:
-    if value is None or isinstance(value, bool):
-        return value
-    raise ValueError(f"not a boolean: {value!r}")
-
-
-def _integer(value: Any) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"not an integer: {value!r}")
-    return value
-
-
 # (cluster, attribute) -> (state field, converter)
-_FIELDS: dict[tuple[int, int], tuple[str, Callable[[Any], Any]]] = {
-    (ONOFF_CLUSTER, _ATTR_ONOFF): ("on", _boolean),
-    (LEVEL_CONTROL_CLUSTER, _ATTR_CURRENT_LEVEL): ("level", _integer),
-    (COLOR_CONTROL_CLUSTER, _ATTR_COLOR_TEMPERATURE): ("mireds", _integer),
-    (COLOR_CONTROL_CLUSTER, _ATTR_COLOR_MODE): ("color_mode", _integer),
-    (COLOR_CONTROL_CLUSTER, _ATTR_TEMP_MIN_MIREDS): ("min_mireds", _integer),
-    (COLOR_CONTROL_CLUSTER, _ATTR_TEMP_MAX_MIREDS): ("max_mireds", _integer),
+_FIELDS: FieldSpecs = {
+    (ONOFF_CLUSTER, _ATTR_ONOFF): ("on", optional_bool),
+    (LEVEL_CONTROL_CLUSTER, _ATTR_CURRENT_LEVEL): ("level", optional_int),
+    (COLOR_CONTROL_CLUSTER, _ATTR_COLOR_TEMPERATURE): ("mireds", optional_int),
+    (COLOR_CONTROL_CLUSTER, _ATTR_COLOR_MODE): ("color_mode", optional_int),
+    (COLOR_CONTROL_CLUSTER, _ATTR_TEMP_MIN_MIREDS): ("min_mireds", optional_int),
+    (COLOR_CONTROL_CLUSTER, _ATTR_TEMP_MAX_MIREDS): ("max_mireds", optional_int),
 }
 
 
-class LightTracker:
+class LightTracker(FieldTracker[LightConfig, LightState]):
     def __init__(self, config: Config) -> None:
-        self._lights = config.lights
-        self._states: dict[int, LightState] = {}
+        super().__init__(config.lights, LightState, _FIELDS)
 
-    def state(self, node_id: int) -> LightState | None:
-        return self._states.get(node_id)
-
-    def handle_event(self, update: AttributeUpdate) -> None:
-        light = self._lights.get(update.node_id)
-        spec = _FIELDS.get((update.cluster, update.attribute))
-        if light is None or update.endpoint != light.endpoint or spec is None:
-            return
-        field, convert = spec
-        try:
-            value = convert(update.value)
-        except ValueError as e:
-            log.debug("Ignoring %s update for %s: %s", field, light.label, e)
-            return
-        state = self._states.get(light.node_id) or LightState(light.node_id)
-        if getattr(state, field) != value:
-            self._states[light.node_id] = replace(state, **{field: value})
-            log.debug("%s: %s -> %s", light.label, field, value)
+    def _changed(self, device: LightConfig, field: str, old: Any, value: Any) -> None:
+        log.debug("%s: %s -> %s", device.label, field, value)
 
 
 class LightService:

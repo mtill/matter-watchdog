@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+import difflib
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Protocol, TypeVar
 
 
 class ConfigError(RuntimeError):
@@ -62,11 +64,28 @@ def as_object(value: Any, label: str) -> dict[str, Any]:
     return value
 
 
-def as_node_id(raw_id: Any, section: str) -> int:
-    try:
-        return int(raw_id)
-    except (TypeError, ValueError) as e:
-        raise ConfigError(f"{section}: {raw_id!r} is not a valid node id") from e
+def as_node_id(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(f"{where}: node_id must be a positive integer, got {value!r}")
+    return value
+
+
+def as_list(value: Any, label: str) -> list[Any]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(f"{label}: expected a list, got {type(value).__name__}")
+    return value
+
+
+def check_keys(raw: Mapping[str, Any], allowed: Iterable[str], label: str) -> None:
+    """Reject keys that are not in `allowed` - a typo must not silently fall back to a default."""
+    allowed = tuple(allowed)
+    for key in raw:
+        if key not in allowed:
+            hint = difflib.get_close_matches(key, allowed, n=1)
+            suggestion = f" - did you mean {hint[0]!r}?" if hint else f" (allowed: {', '.join(allowed)})"
+            raise ConfigError(f"{label}: unknown key {key!r}{suggestion}")
 
 
 def as_template(value: Any, label: str, fields: tuple[str, ...]) -> str:
@@ -81,3 +100,49 @@ def as_template(value: Any, label: str, fields: tuple[str, ...]) -> str:
             f"use {allowed} and write literal braces as {{{{ }}}}."
         ) from e
     return text
+
+
+def as_name(raw: Mapping[str, Any], kind: str, node_id: int) -> str:
+    """The optional `name` of a device ("unnamed" when absent)."""
+    name = raw.get("name", "unnamed")
+    if not isinstance(name, str):
+        raise ConfigError(f"{kind} {node_id}: invalid name {name!r}")
+    return name
+
+
+def as_id_list(
+    raw: Any, label: str, key: str, noun: str, known: Mapping[int, Any] | None = None
+) -> tuple[int, ...]:
+    """A list of node ids without duplicates; with `known`, every id must be a node id of it."""
+    ids: list[int] = []
+    for item in as_list(raw, f"{label}: '{key}'"):
+        device_id = as_node_id(item, f"{label}: {key}")
+        if known is not None and device_id not in known:
+            raise ConfigError(f"{label}: {noun} {device_id} is not defined in '{key}'")
+        if device_id not in ids:
+            ids.append(device_id)
+    return tuple(ids)
+
+
+class _HasNodeId(Protocol):
+    @property
+    def node_id(self) -> int: ...
+
+
+_T = TypeVar("_T", bound=_HasNodeId)
+
+
+def parse_devices(
+    raw_items: Any, parse: Callable[[dict[str, Any], int], _T], section: str
+) -> dict[int, _T]:
+    """Parse a section: a list of objects, each with a unique `node_id`. Result is keyed by node id."""
+    items: dict[int, _T] = {}
+    for index, raw in enumerate(as_list(raw_items, section), start=1):
+        where = f"{section}[{index}]"
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{where}: expected an object, got {raw!r}")
+        item = parse(raw, as_node_id(raw.get("node_id"), where))
+        if item.node_id in items:
+            raise ConfigError(f"{section}: node id {item.node_id} is configured more than once")
+        items[item.node_id] = item
+    return items

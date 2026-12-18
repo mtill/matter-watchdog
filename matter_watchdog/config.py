@@ -1,23 +1,24 @@
 """Configuration loading: JSON file -> immutable dataclasses.
 
 Nothing else in the program touches raw JSON. Field validators are in validation.py.
+Every object is checked for unknown keys, so a typo is an error instead of a silent default.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from .device_config import (
     DEFAULT_PRESETS,
-    LightConfig,
-    RemoteConfig,
     KnownDevices,
+    LightConfig,
     PlugConfig,
+    RemoteConfig,
     parse_lights,
     parse_plugs,
     parse_presets,
@@ -28,13 +29,17 @@ from .validation import (
     ConfigError,
     as_ascii,
     as_boolean,
+    as_id_list,
     as_integer,
-    as_node_id,
+    as_list,
+    as_name,
     as_number,
     as_object,
     as_positive,
     as_string,
     as_template,
+    check_keys,
+    parse_devices,
 )
 
 __all__ = [
@@ -56,12 +61,7 @@ __all__ = [
 DEFAULT_ALERT_TIMEOUT = 45.0
 DEFAULT_REPEAT_INTERVAL = 60.0
 DEFAULT_CANCEL_WINDOW = 2.0
-DEFAULT_HISTORY_FILE = "thermostat_history.jsonl"
-DEFAULT_PLUG_HISTORY_FILE = "plug_history.jsonl"
 DEFAULT_STATE_FILE = "watchdog_state.json"
-DEFAULT_HISTORY_MIN_INTERVAL = 60.0
-DEFAULT_HISTORY_MAX_BYTES = 10_000_000
-DEFAULT_HISTORY_BACKUPS = 5
 DEFAULT_MIN_SETPOINT = 5.5  # LILJEBAGGE minimum
 DEFAULT_MAX_SETPOINT = 30.0
 DEFAULT_SETPOINT_STEP = 0.5  # LILJEBAGGE resolution
@@ -173,61 +173,61 @@ class Config:
     cancel_window: float
     nodes: Mapping[int, NodeConfig]
     thermostats: Mapping[int, ThermostatConfig] = field(default_factory=dict)
-    history_file: Path | None = None
-    history_min_interval: float = DEFAULT_HISTORY_MIN_INTERVAL  # thermostat readings
     state_file: Path | None = None  # remembers setpoints across restarts while windows are open
-    history_max_bytes: int = DEFAULT_HISTORY_MAX_BYTES  # 0 = never rotate
-    history_backups: int = DEFAULT_HISTORY_BACKUPS
     alert_script: AlertScript | None = None
     connection_alert: ConnectionAlertConfig | None = None
     node_offline_alert: NodeOfflineConfig | None = None
     lights: Mapping[int, LightConfig] = field(default_factory=dict)
     plugs: Mapping[int, PlugConfig] = field(default_factory=dict)
-    plug_history_file: Path | None = None
-    plug_history_min_interval: float = DEFAULT_HISTORY_MIN_INTERVAL  # power / energy readings
     remotes: Mapping[int, RemoteConfig] = field(default_factory=dict)
 
 
-# --- sensors ----------------------------------------------------------------
+# --- sensors (buzzer) -------------------------------------------------------
+
+_SENSOR_SETTINGS = ("payload", "alert_timeout_seconds", "max_sends", "repeat_interval_seconds")
 
 
-def _parse_node(raw_id: Any, raw_node: Any, root: Mapping[str, Any]) -> NodeConfig:
-    node_id = as_node_id(raw_id, "nodes")
-    raw_node = as_object(raw_node, f"Node {node_id}")
+def _parse_buzzer(raw: Any) -> tuple[BuzzerConfig, float, dict[str, Any]]:
+    """The `buzzer` section: connection, cancel gesture window and the defaults sensors inherit."""
+    raw = as_object(raw, "buzzer")
+    check_keys(raw, ("host", "port", "cancel_window_seconds", "defaults"), "buzzer")
+    defaults = as_object(raw.get("defaults"), "buzzer.defaults")
+    check_keys(defaults, _SENSOR_SETTINGS, "buzzer.defaults")
+    buzzer = BuzzerConfig(
+        host=as_string(raw.get("host"), "buzzer.host"),
+        port=as_integer(raw.get("port"), "buzzer.port", minimum=1, maximum=65535),
+    )
+    cancel_window = as_number(
+        raw.get("cancel_window_seconds", DEFAULT_CANCEL_WINDOW), "buzzer.cancel_window_seconds"
+    )
+    return buzzer, cancel_window, defaults
 
-    name = raw_node.get("name", "unnamed")
-    if not isinstance(name, str):
-        raise ConfigError(f"Node {node_id}: invalid name {name!r}")
-    label = f"Node {node_id} ({name})"
 
-    def pick(key: str, default_key: str, fallback: Any = None) -> Any:
-        return raw_node.get(key, root.get(default_key, fallback))
+def _parse_sensor(raw: dict[str, Any], node_id: int, defaults: Mapping[str, Any]) -> NodeConfig:
+    name = as_name(raw, "Sensor", node_id)
+    label = f"Sensor {node_id} ({name})"
+    check_keys(raw, ("node_id", "name", "quiet_hours", *_SENSOR_SETTINGS), label)
+
+    def pick(key: str, fallback: Any = None) -> Any:
+        return raw.get(key, defaults.get(key, fallback))
 
     quiet_hours = None
-    if (raw_quiet := raw_node.get("no_alarm_between")) is not None:
+    if (raw_quiet := raw.get("quiet_hours")) is not None:
         try:
             quiet_hours = QuietHours.parse(raw_quiet)
         except ValueError as e:
-            raise ConfigError(f"{label}: invalid no_alarm_between: {e}") from e
+            raise ConfigError(f"{label}: invalid quiet_hours: {e}") from e
 
     return NodeConfig(
         node_id=node_id,
         name=name,
-        payload=as_ascii(pick("payload", "default_payload"), f"{label}: payload"),
+        payload=as_ascii(pick("payload"), f"{label}: payload"),
         alert_timeout=as_number(
-            pick("alert_timeout_seconds", "default_alert_timeout_seconds", DEFAULT_ALERT_TIMEOUT),
-            f"{label}: alert_timeout_seconds",
+            pick("alert_timeout_seconds", DEFAULT_ALERT_TIMEOUT), f"{label}: alert_timeout_seconds"
         ),
-        max_sends=as_integer(
-            pick("max_tcp_sends", "default_max_tcp_sends"), f"{label}: max_tcp_sends", minimum=1
-        ),
+        max_sends=as_integer(pick("max_sends"), f"{label}: max_sends", minimum=1),
         repeat_interval=as_number(
-            pick(
-                "tcp_repeat_interval_seconds",
-                "default_tcp_repeat_interval_seconds",
-                DEFAULT_REPEAT_INTERVAL,
-            ),
-            f"{label}: tcp_repeat_interval_seconds",
+            pick("repeat_interval_seconds", DEFAULT_REPEAT_INTERVAL), f"{label}: repeat_interval_seconds"
         ),
         quiet_hours=quiet_hours,
     )
@@ -236,31 +236,21 @@ def _parse_node(raw_id: Any, raw_node: Any, root: Mapping[str, Any]) -> NodeConf
 # --- thermostats ------------------------------------------------------------
 
 
-def _parse_window_sensors(raw: Any, label: str) -> tuple[int, ...]:
-    if not isinstance(raw, list):
-        raise ConfigError(f"{label}: window_sensors must be a list of node ids")
-    sensors: list[int] = []
-    for item in raw:
-        if isinstance(item, bool) or not isinstance(item, (int, str)):
-            raise ConfigError(f"{label}: invalid window sensor id {item!r}")
-        sensor_id = as_node_id(item, f"{label}: window_sensors")
-        if sensor_id not in sensors:
-            sensors.append(sensor_id)
-    return tuple(sensors)
-
-
-def _parse_thermostat(raw_id: Any, raw: Any, root: Mapping[str, Any]) -> ThermostatConfig:
-    node_id = as_node_id(raw_id, "thermostats")
-    raw = as_object(raw, f"Thermostat {node_id}")
-    name = raw.get("name", "unnamed")
-    if not isinstance(name, str):
-        raise ConfigError(f"Thermostat {node_id}: invalid name {name!r}")
+def _parse_thermostat(raw: dict[str, Any], node_id: int) -> ThermostatConfig:
+    name = as_name(raw, "Thermostat", node_id)
     label = f"Thermostat {node_id} ({name})"
+    check_keys(raw, ("node_id", "name", "endpoint", "setpoint", "window"), label)
 
-    min_sp = as_number(raw.get("min_setpoint", DEFAULT_MIN_SETPOINT), f"{label}: min_setpoint")
-    max_sp = as_number(raw.get("max_setpoint", DEFAULT_MAX_SETPOINT), f"{label}: max_setpoint")
+    setpoint = as_object(raw.get("setpoint"), f"{label}: setpoint")
+    check_keys(setpoint, ("min", "max", "step"), f"{label}: setpoint")
+    min_sp = as_number(setpoint.get("min", DEFAULT_MIN_SETPOINT), f"{label}: setpoint.min")
+    max_sp = as_number(setpoint.get("max", DEFAULT_MAX_SETPOINT), f"{label}: setpoint.max")
     if min_sp >= max_sp:
-        raise ConfigError(f"{label}: min_setpoint must be lower than max_setpoint")
+        raise ConfigError(f"{label}: setpoint.min must be lower than setpoint.max")
+
+    window = as_object(raw.get("window"), f"{label}: window")
+    check_keys(window, ("sensors", "open_delay_seconds", "repeat_interval_seconds", "restore_setpoint"),
+               f"{label}: window")
 
     return ThermostatConfig(
         node_id=node_id,
@@ -268,34 +258,17 @@ def _parse_thermostat(raw_id: Any, raw: Any, root: Mapping[str, Any]) -> Thermos
         endpoint=as_integer(raw.get("endpoint", 1), f"{label}: endpoint", minimum=0),
         min_setpoint=min_sp,
         max_setpoint=max_sp,
-        setpoint_step=as_positive(raw.get("setpoint_step", DEFAULT_SETPOINT_STEP), f"{label}: setpoint_step"),
-        window_sensors=_parse_window_sensors(raw.get("window_sensors", []), label),
+        setpoint_step=as_positive(setpoint.get("step", DEFAULT_SETPOINT_STEP), f"{label}: setpoint.step"),
+        window_sensors=as_id_list(window.get("sensors"), f"{label}: window", "sensors", "window sensor"),
         window_open_delay=as_number(
-            raw.get("window_open_delay_seconds", DEFAULT_WINDOW_OPEN_DELAY),
-            f"{label}: window_open_delay_seconds",
+            window.get("open_delay_seconds", DEFAULT_WINDOW_OPEN_DELAY), f"{label}: window.open_delay_seconds"
         ),
         window_repeat_interval=as_positive(
-            raw.get("window_repeat_interval_seconds", DEFAULT_WINDOW_REPEAT_INTERVAL),
-            f"{label}: window_repeat_interval_seconds",
+            window.get("repeat_interval_seconds", DEFAULT_WINDOW_REPEAT_INTERVAL),
+            f"{label}: window.repeat_interval_seconds",
         ),
-        window_restore=as_boolean(
-            raw.get("window_restore_setpoint", root.get("default_window_restore_setpoint", True)),
-            f"{label}: window_restore_setpoint",
-        ),
+        window_restore=as_boolean(window.get("restore_setpoint", True), f"{label}: window.restore_setpoint"),
     )
-
-
-_T = TypeVar("_T", NodeConfig, ThermostatConfig)
-
-
-def _parse_all(raw_items: Mapping[str, Any], parse: Callable[[Any, Any], _T], section: str) -> dict[int, _T]:
-    items: dict[int, _T] = {}
-    for raw_id, raw_item in raw_items.items():
-        item = parse(raw_id, raw_item)
-        if item.node_id in items:
-            raise ConfigError(f"{section}: node id {item.node_id} is configured more than once")
-        items[item.node_id] = item
-    return items
 
 
 # --- alerts (external script) -----------------------------------------------
@@ -304,7 +277,7 @@ def _parse_all(raw_items: Mapping[str, Any], parse: Callable[[Any, Any], _T], se
 def _parse_command(value: Any, base_dir: Path | None) -> tuple[str, ...]:
     parts = [value] if isinstance(value, str) else value
     if not isinstance(parts, list) or not parts or not all(isinstance(p, str) and p for p in parts):
-        raise ConfigError("alert_script: expected a program path or a non-empty list [program, arg, ...]")
+        raise ConfigError("alerts.script: expected a program path or a non-empty list [program, arg, ...]")
     program = parts[0]
     # A path with a directory part is relative to the config file; bare names are looked up on PATH.
     if base_dir is not None and ("/" in program or os.sep in program) and not Path(program).is_absolute():
@@ -312,87 +285,72 @@ def _parse_command(value: Any, base_dir: Path | None) -> tuple[str, ...]:
     return (program, *parts[1:])
 
 
-def _optional_template(raw: Mapping[str, Any], key: str, default: str, fields: tuple[str, ...]) -> str | None:
+def _optional_template(raw: Mapping[str, Any], key: str, default: str, fields: tuple[str, ...], label: str) -> str | None:
     """A message setting where an explicit null switches the message off."""
     value = raw.get(key, default)
-    return None if value is None else as_template(value, key, fields)
+    return None if value is None else as_template(value, f"{label}.{key}", fields)
 
 
-def _parse_connection_alert(raw: Mapping[str, Any], after: Any) -> ConnectionAlertConfig:
+def _parse_connection_alert(raw: Any) -> ConnectionAlertConfig:
+    label = "alerts.connection_lost"
+    raw = as_object(raw, label)
+    check_keys(raw, ("after_seconds", "message", "restored_message", "max_sends", "repeat_interval_seconds"), label)
     return ConnectionAlertConfig(
-        after=as_positive(after, "connection_lost_alert_seconds"),
+        after=as_positive(raw.get("after_seconds", DEFAULT_CONNECTION_ALERT_AFTER), f"{label}.after_seconds"),
         message=as_template(
-            raw.get("connection_lost_message", DEFAULT_CONNECTION_MESSAGE),
-            "connection_lost_message",
-            _CONNECTION_FIELDS,
+            raw.get("message", DEFAULT_CONNECTION_MESSAGE), f"{label}.message", _CONNECTION_FIELDS
         ),
         max_sends=as_integer(
-            raw.get("connection_lost_max_sends", DEFAULT_CONNECTION_ALERT_SENDS),
-            "connection_lost_max_sends",
-            minimum=1,
+            raw.get("max_sends", DEFAULT_CONNECTION_ALERT_SENDS), f"{label}.max_sends", minimum=1
         ),
         repeat_interval=as_number(
-            raw.get("connection_lost_repeat_interval_seconds", DEFAULT_CONNECTION_ALERT_REPEAT),
-            "connection_lost_repeat_interval_seconds",
+            raw.get("repeat_interval_seconds", DEFAULT_CONNECTION_ALERT_REPEAT),
+            f"{label}.repeat_interval_seconds",
         ),
         restored_message=_optional_template(
-            raw, "connection_restored_message", DEFAULT_RESTORED_MESSAGE, _CONNECTION_FIELDS
+            raw, "restored_message", DEFAULT_RESTORED_MESSAGE, _CONNECTION_FIELDS, label
         ),
     )
 
 
-def _parse_node_offline_alert(raw: Mapping[str, Any], after: Any) -> NodeOfflineConfig:
+def _parse_node_offline_alert(raw: Any) -> NodeOfflineConfig:
+    label = "alerts.node_offline"
+    raw = as_object(raw, label)
+    check_keys(raw, ("after_seconds", "message", "restored_message"), label)
     return NodeOfflineConfig(
-        after=as_positive(after, "node_offline_alert_seconds"),
+        after=as_positive(raw.get("after_seconds", DEFAULT_NODE_OFFLINE_AFTER), f"{label}.after_seconds"),
         message=as_template(
-            raw.get("node_offline_message", DEFAULT_NODE_OFFLINE_MESSAGE),
-            "node_offline_message",
-            _NODE_FIELDS,
+            raw.get("message", DEFAULT_NODE_OFFLINE_MESSAGE), f"{label}.message", _NODE_FIELDS
         ),
         restored_message=_optional_template(
-            raw, "node_online_message", DEFAULT_NODE_ONLINE_MESSAGE, _NODE_FIELDS
+            raw, "restored_message", DEFAULT_NODE_ONLINE_MESSAGE, _NODE_FIELDS, label
         ),
     )
-
-
-_ALERT_SWITCHES = ("connection_lost_alert_seconds", "node_offline_alert_seconds")
 
 
 def _parse_alerts(
-    raw: Mapping[str, Any], base_dir: Path | None
+    raw: Any, base_dir: Path | None
 ) -> tuple[AlertScript | None, ConnectionAlertConfig | None, NodeOfflineConfig | None]:
-    """Alerts are enabled by configuring `alert_script`; each can be switched off with null seconds."""
-    if "connection_lost_payload" in raw:
-        raise ConfigError(
-            "connection_lost_payload is no longer supported: alerts now run 'alert_script' "
-            "instead of using the buzzer."
-        )
-    # `connection_lost_script*` are the older names of the same settings.
-    script_raw = raw.get("alert_script", raw.get("connection_lost_script"))
-    switches = {key: raw.get(key) for key in _ALERT_SWITCHES if key in raw}
-
-    if script_raw is None:
-        if any(value is not None for value in switches.values()):
-            raise ConfigError(f"{next(k for k, v in switches.items() if v is not None)} needs alert_script.")
+    """Alerts are enabled by setting `alerts.script`; each kind can be switched off with null."""
+    alerts = as_object(raw, "alerts")
+    check_keys(alerts, ("script", "script_timeout_seconds", "connection_lost", "node_offline"), "alerts")
+    if alerts.get("script") is None:
+        for key in ("script_timeout_seconds", "connection_lost", "node_offline"):
+            if alerts.get(key) is not None:
+                raise ConfigError(f"alerts.{key} needs alerts.script.")
         return None, None, None
 
     script = AlertScript(
-        command=_parse_command(script_raw, base_dir),
+        command=_parse_command(alerts["script"], base_dir),
         timeout=as_positive(
-            raw.get(
-                "alert_script_timeout_seconds",
-                raw.get("connection_lost_script_timeout_seconds", DEFAULT_SCRIPT_TIMEOUT),
-            ),
-            "alert_script_timeout_seconds",
+            alerts.get("script_timeout_seconds", DEFAULT_SCRIPT_TIMEOUT), "alerts.script_timeout_seconds"
         ),
     )
-    connection_after = switches.get("connection_lost_alert_seconds", DEFAULT_CONNECTION_ALERT_AFTER)
-    offline_after = switches.get("node_offline_alert_seconds", DEFAULT_NODE_OFFLINE_AFTER)
-    return (
-        script,
-        None if connection_after is None else _parse_connection_alert(raw, connection_after),
-        None if offline_after is None else _parse_node_offline_alert(raw, offline_after),
-    )
+    connection = None if "connection_lost" in alerts and alerts["connection_lost"] is None \
+        else _parse_connection_alert(alerts.get("connection_lost"))
+    offline = None if "node_offline" in alerts and alerts["node_offline"] is None \
+        else _parse_node_offline_alert(alerts.get("node_offline"))
+    return script, connection, offline
 
 
 # --- files ------------------------------------------------------------------
@@ -407,26 +365,28 @@ def _parse_path(raw: Mapping[str, Any], key: str, default: str | None, base_dir:
     return base_dir / path if base_dir is not None and not path.is_absolute() else path
 
 
-def _parse_history_file(
-    raw: Mapping[str, Any], key: str, default: str, enabled_by_default: bool, base_dir: Path | None
-) -> Path | None:
-    path = _parse_path(raw, key, default if enabled_by_default else None, base_dir)
-    if path is not None and path.suffix.lower() == ".csv":
-        raise ConfigError(
-            f"{key}: the history is written as JSON lines - use a .jsonl file name "
-            f"(e.g. {default!r}), not {path.name!r}."
-        )
-    return path
-
-
 # --- top level --------------------------------------------------------------
 
+_TOP_LEVEL_KEYS = (
+    "server", "buzzer", "sensors", "thermostats", "lights", "plugs", "remotes",
+    "color_presets", "alerts", "state_file",
+)  # fmt: skip
 
-def _parse_buzzer(raw: Mapping[str, Any]) -> BuzzerConfig:
-    return BuzzerConfig(
-        host=as_string(raw.get("buzzer_host"), "buzzer_host"),
-        port=as_integer(raw.get("buzzer_port"), "buzzer_port", minimum=1, maximum=65535),
-    )
+# Keys and key prefixes of the flat format used before the config was restructured.
+_LEGACY_KEYS = frozenset({"websocket_url", "nodes", "alert_script", "alarm_cancel_window_seconds"})
+_LEGACY_PREFIXES = (
+    "buzzer_", "default_", "connection_", "node_offline", "node_online", "alert_script",
+    "thermostat_history", "plug_history", "history_",
+)  # fmt: skip
+
+
+def _reject_legacy(raw: Mapping[str, Any]) -> None:
+    legacy = sorted(k for k in raw if k in _LEGACY_KEYS or k.startswith(_LEGACY_PREFIXES))
+    if legacy:
+        raise ConfigError(
+            f"This is the old flat configuration format (found {', '.join(map(repr, legacy))}). "
+            "The format was restructured - see 'Configuration' in the README and config.example.json."
+        )
 
 
 def _check_distinct_ids(
@@ -452,74 +412,53 @@ def _check_distinct_ids(
     for thermostat in thermostats.values():
         if clash := set(thermostat.window_sensors) & thermostats.keys():
             raise ConfigError(
-                f"{thermostat.label}: window_sensors {sorted(clash)} are thermostats, not sensors."
+                f"{thermostat.label}: window.sensors {sorted(clash)} are thermostats, not sensors."
             )
 
 
 def parse_config(raw: Any, base_dir: Path | None = None) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError("Top-level configuration must be a JSON object.")
+    _reject_legacy(raw)
+    check_keys(raw, _TOP_LEVEL_KEYS, "config")
 
-    raw_nodes = as_object(raw.get("nodes"), "nodes")
-    raw_thermostats = as_object(raw.get("thermostats"), "thermostats")
-    raw_lights = as_object(raw.get("lights"), "lights")
-    raw_plugs = as_object(raw.get("plugs"), "plugs")
-    raw_remotes = as_object(raw.get("remotes"), "remotes")
-    if not (raw_nodes or raw_thermostats or raw_lights or raw_plugs or raw_remotes):
-        raise ConfigError(
-            "Configure at least one entry in 'nodes', 'thermostats', 'lights', 'plugs' or 'remotes'."
-        )
+    server = as_object(raw.get("server"), "server")
+    check_keys(server, ("url",), "server")
 
-    nodes = _parse_all(raw_nodes, lambda i, n: _parse_node(i, n, raw), "nodes")
-    thermostats = _parse_all(raw_thermostats, lambda i, t: _parse_thermostat(i, t, raw), "thermostats")
+    if raw.get("buzzer") is not None:
+        buzzer, cancel_window, sensor_defaults = _parse_buzzer(raw["buzzer"])
+    elif as_list(raw.get("sensors"), "sensors"):
+        raise ConfigError("buzzer: required when 'sensors' are configured.")
+    else:
+        buzzer, cancel_window, sensor_defaults = None, DEFAULT_CANCEL_WINDOW, {}
 
+    nodes = parse_devices(raw.get("sensors"), lambda r, i: _parse_sensor(r, i, sensor_defaults), "sensors")
+    thermostats = parse_devices(raw.get("thermostats"), _parse_thermostat, "thermostats")
     presets = (
         parse_presets(raw["color_presets"], "color_presets") if "color_presets" in raw else DEFAULT_PRESETS
     )
-    lights = parse_lights(raw_lights)
-    plugs = parse_plugs(raw_plugs)
-    remotes = parse_remotes(raw_remotes, KnownDevices(lights, plugs, presets))
+    lights = parse_lights(raw.get("lights"))
+    plugs = parse_plugs(raw.get("plugs"))
+    remotes = parse_remotes(raw.get("remotes"), KnownDevices(lights, plugs, presets))
+    if not (nodes or thermostats or lights or plugs or remotes):
+        raise ConfigError(
+            "Configure at least one entry in 'sensors', 'thermostats', 'lights', 'plugs' or 'remotes'."
+        )
     _check_distinct_ids(nodes, thermostats, lights, plugs, remotes)
 
-    alert_script, connection_alert, node_offline_alert = _parse_alerts(raw, base_dir)
+    alert_script, connection_alert, node_offline_alert = _parse_alerts(raw.get("alerts"), base_dir)
     return Config(
-        websocket_url=as_string(raw.get("websocket_url"), "websocket_url"),
-        buzzer=_parse_buzzer(raw) if nodes else None,  # the buzzer is only needed for sensor alarms
-        cancel_window=as_number(
-            raw.get("alarm_cancel_window_seconds", DEFAULT_CANCEL_WINDOW), "alarm_cancel_window_seconds"
-        ),
+        websocket_url=as_string(server.get("url"), "server.url"),
+        buzzer=buzzer,
+        cancel_window=cancel_window,
         nodes=nodes,
         thermostats=thermostats,
-        history_file=_parse_history_file(
-            raw, "thermostat_history_file", DEFAULT_HISTORY_FILE, bool(thermostats), base_dir
-        ),
-        plug_history_file=_parse_history_file(
-            raw, "plug_history_file", DEFAULT_PLUG_HISTORY_FILE, bool(plugs), base_dir
-        ),
-        plug_history_min_interval=as_number(
-            raw.get("plug_history_min_interval_seconds", DEFAULT_HISTORY_MIN_INTERVAL),
-            "plug_history_min_interval_seconds",
-        ),
         plugs=plugs,
-        history_min_interval=as_number(
-            raw.get("thermostat_history_min_interval_seconds", DEFAULT_HISTORY_MIN_INTERVAL),
-            "thermostat_history_min_interval_seconds",
-        ),
         state_file=_parse_path(
             raw,
             "state_file",
             DEFAULT_STATE_FILE if any(t.window_sensors for t in thermostats.values()) else None,
             base_dir,
-        ),
-        history_max_bytes=as_integer(
-            raw.get("history_max_bytes", raw.get("thermostat_history_max_bytes", DEFAULT_HISTORY_MAX_BYTES)),
-            "history_max_bytes",
-            minimum=0,
-        ),
-        history_backups=as_integer(
-            raw.get("history_backups", raw.get("thermostat_history_backups", DEFAULT_HISTORY_BACKUPS)),
-            "history_backups",
-            minimum=0,
         ),
         alert_script=alert_script,
         connection_alert=connection_alert,

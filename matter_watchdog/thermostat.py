@@ -1,7 +1,7 @@
 """Thermostat support (Matter Thermostat cluster 0x0201, e.g. IKEA LILJEBAGGE).
 
 * `ThermostatTracker` - folds attribute updates into per-node state, logs
-  changes and hands them to a history recorder (history_recorder.py).
+  and logs changes.
 * `ThermostatService` - validated writes of the heating setpoint.
 
 Matter encodes temperatures as int16 in 0.01 degC; this module speaks degC.
@@ -11,16 +11,12 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
-from dataclasses import dataclass, replace
-from datetime import datetime
-from time import monotonic
+from dataclasses import dataclass
 from typing import Any, Protocol
 
-from .config import Config
-from .history import HistoryStore
-from .history_recorder import ThrottledRecorder
-from .protocol import THERMOSTAT_CLUSTER, AttributeUpdate
+from .config import Config, ThermostatConfig
+from .protocol import THERMOSTAT_CLUSTER
+from .tracking import FieldSpecs, FieldTracker, optional_int, optional_number
 
 log = logging.getLogger(__name__)
 
@@ -71,87 +67,34 @@ class ThermostatState:
 
 
 def _centi(value: Any) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"not a number: {value!r}")
-    return round(value / 100, 2)
-
-
-def _integer(value: Any) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"not an integer: {value!r}")
-    return value
+    number = optional_number(value)
+    return None if number is None else round(number / 100, 2)
 
 
 # attribute id -> (state field, converter)
-_FIELDS: dict[int, tuple[str, Callable[[Any], Any]]] = {
-    ATTR_LOCAL_TEMPERATURE: ("temperature", _centi),
-    ATTR_ABS_MIN_HEAT_LIMIT: ("abs_min", _centi),
-    ATTR_ABS_MAX_HEAT_LIMIT: ("abs_max", _centi),
-    ATTR_PI_HEATING_DEMAND: ("heating_demand", _integer),
-    ATTR_OCCUPIED_HEATING_SETPOINT: ("heating_setpoint", _centi),
-    ATTR_MIN_HEAT_LIMIT: ("min_limit", _centi),
-    ATTR_MAX_HEAT_LIMIT: ("max_limit", _centi),
-    ATTR_SYSTEM_MODE: ("system_mode", _integer),
+_FIELDS: FieldSpecs = {
+    (THERMOSTAT_CLUSTER, attribute): spec
+    for attribute, spec in {
+        ATTR_LOCAL_TEMPERATURE: ("temperature", _centi),
+        ATTR_ABS_MIN_HEAT_LIMIT: ("abs_min", _centi),
+        ATTR_ABS_MAX_HEAT_LIMIT: ("abs_max", _centi),
+        ATTR_PI_HEATING_DEMAND: ("heating_demand", optional_int),
+        ATTR_OCCUPIED_HEATING_SETPOINT: ("heating_setpoint", _centi),
+        ATTR_MIN_HEAT_LIMIT: ("min_limit", _centi),
+        ATTR_MAX_HEAT_LIMIT: ("max_limit", _centi),
+        ATTR_SYSTEM_MODE: ("system_mode", optional_int),
+    }.items()
 }
 _TRACED = {"temperature", "heating_setpoint", "system_mode", "heating_demand"}
 
 
-class ThermostatTracker:
-    def __init__(
-        self,
-        config: Config,
-        history: HistoryStore | None = None,
-        *,
-        clock: Callable[[], float] = monotonic,
-        now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
-    ) -> None:
-        self._nodes = config.thermostats
-        self._recorder = (
-            ThrottledRecorder(history, config.history_min_interval, clock=clock, now=now)
-            if history is not None
-            else None
-        )
-        self._states: dict[int, ThermostatState] = {}
+class ThermostatTracker(FieldTracker[ThermostatConfig, ThermostatState]):
+    def __init__(self, config: Config) -> None:
+        super().__init__(config.thermostats, ThermostatState, _FIELDS)
 
-    def state(self, node_id: int) -> ThermostatState | None:
-        return self._states.get(node_id)
-
-    def flush(self) -> None:
-        """Write readings still held back by the history throttle (call on shutdown)."""
-        if self._recorder is not None:
-            self._recorder.flush()
-
-    def handle_event(self, update: AttributeUpdate) -> None:
-        node = self._nodes.get(update.node_id)
-        if (
-            node is None
-            or update.cluster != THERMOSTAT_CLUSTER
-            or update.endpoint != node.endpoint
-            or update.attribute not in _FIELDS
-        ):
-            return
-
-        field, convert = _FIELDS[update.attribute]
-        try:
-            value = convert(update.value)
-        except ValueError as e:
-            log.debug("Ignoring %s update for %s: %s", field, node.label, e)
-            return
-
-        state = self._states.get(node.node_id) or ThermostatState(node.node_id)
-        old = getattr(state, field)
-        if old == value:
-            return
-        self._states[node.node_id] = replace(state, **{field: value})
-
+    def _changed(self, device: ThermostatConfig, field: str, old: Any, value: Any) -> None:
         if field in _TRACED:
-            log.info("%s: %s %s -> %s", node.label, field, old, value)
-            if self._recorder is not None and value is not None:
-                self._recorder.record(node.node_id, node.name, field, value)
+            log.info("%s: %s %s -> %s", device.label, field, old, value)
 
 
 class CommandSender(Protocol):
