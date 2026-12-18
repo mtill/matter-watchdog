@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 from datetime import datetime
 
 from .cli_common import load_tracker
@@ -44,6 +45,11 @@ def add_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> Non
     )
     monitor.add_argument("--node", type=int, help="only this remote")
     monitor.add_argument("--duration", type=float, metavar="SECONDS", help="stop after this long")
+    monitor.add_argument(
+        "--raw",
+        action="store_true",
+        help="also print the raw frames the server pushes (except attribute updates) - for when nothing shows up",
+    )
 
 
 def _status_line(config: Config, tracker: LightTracker, offline: set[int], node_id: int) -> str:
@@ -106,9 +112,22 @@ def describe_endpoint(config: Config, node_id: int, endpoint: int) -> str:
     return "endpoint not used in the config"
 
 
+def _print_raw(frame: dict, node: int | None) -> None:
+    """One pushed frame as received. Attribute updates are skipped: they are too frequent to read."""
+    if frame.get("event") == "attribute_updated":
+        return
+    payload = frame.get("data")
+    if node is not None and isinstance(payload, dict) and payload.get("node_id") not in (None, node):
+        return
+    text = json.dumps(frame, ensure_ascii=False)
+    print(f"{datetime.now():%H:%M:%S}  RAW {text[:600]}{'...' if len(text) > 600 else ''}", flush=True)
+
+
 async def run_remote(config: Config, args: argparse.Namespace) -> int:
     print("Listening for remote events - press a button / turn the wheel (Ctrl-C to stop)...", flush=True)
     async with connect(config.websocket_url) as connection:
+        if args.raw:
+            connection.on_pushed_frame = lambda frame: _print_raw(frame, args.node)
         await connection.request("start_listening")
 
         async def listen() -> None:

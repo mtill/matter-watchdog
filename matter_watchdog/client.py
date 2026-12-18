@@ -45,6 +45,8 @@ class Connection:
         self._ids = itertools.count(1)
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self._queue: asyncio.Queue[object] = asyncio.Queue()
+        # Optional tap on every pushed (non-response) frame, decoded but before it is interpreted.
+        self.on_pushed_frame: Callable[[dict[str, Any]], None] | None = None
         self._reader = asyncio.create_task(self._read_loop(), name="matter-reader")
 
     async def request(
@@ -108,6 +110,11 @@ class Connection:
                 else:
                     future.set_result(data.get("result"))
             return
+        if self.on_pushed_frame is not None:
+            try:
+                self.on_pushed_frame(data)
+            except Exception:
+                log.exception("Pushed-frame tap failed.")
         for event in events_from_frame(data):
             self._queue.put_nowait(event)
 
