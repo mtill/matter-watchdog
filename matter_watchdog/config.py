@@ -398,7 +398,7 @@ def _parse_path(raw: Mapping[str, Any], key: str, default: str | None, base_dir:
 
 _TOP_LEVEL_KEYS = (
     "server", "buzzer", "sensors", "thermostats", "lights", "plugs", "remotes",
-    "color_presets", "alerts", "state_file",
+    "color_presets", "alerts", "state_file", "defaults",
 )  # fmt: skip
 
 # Keys and key prefixes of the flat format used before the config was restructured.
@@ -407,6 +407,37 @@ _LEGACY_PREFIXES = (
     "buzzer_", "default_", "connection_", "node_offline", "node_online", "alert_script",
     "thermostat_history", "plug_history", "history_",
 )  # fmt: skip
+
+
+def _merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
+    """`override` on top of `base`; objects are merged key by key, everything else (lists too) is replaced."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _parse_defaults(raw: Any) -> dict[str, dict[str, Any]]:
+    """Top-level `defaults`: per device type the settings every device of that type starts from."""
+    kinds = ("thermostats", "lights", "plugs")
+    defaults = as_object(raw, "defaults")
+    check_keys(defaults, kinds, "defaults")
+    result = {}
+    for kind in kinds:
+        result[kind] = as_object(defaults.get(kind), f"defaults.{kind}")
+        for key in ("node_id", "name"):
+            if key in result[kind]:
+                raise ConfigError(f"defaults.{kind}: '{key}' is per device and cannot have a default")
+    return result
+
+
+def _with_defaults(raw_items: Any, default: Mapping[str, Any]) -> Any:
+    if not default or not isinstance(raw_items, list):
+        return raw_items
+    return [_merge(default, item) if isinstance(item, dict) else item for item in raw_items]
 
 
 def _reject_legacy(raw: Mapping[str, Any]) -> None:
@@ -465,13 +496,14 @@ def parse_config(raw: Any, base_dir: Path | None = None) -> Config:
     else:
         buzzer, cancel_window, sensor_defaults = None, DEFAULT_CANCEL_WINDOW, {}
 
+    defaults = _parse_defaults(raw.get("defaults"))
     nodes = parse_devices(raw.get("sensors"), lambda r, i: _parse_sensor(r, i, sensor_defaults), "sensors")
-    thermostats = parse_devices(raw.get("thermostats"), _parse_thermostat, "thermostats")
+    thermostats = parse_devices(_with_defaults(raw.get("thermostats"), defaults["thermostats"]), _parse_thermostat, "thermostats")
     presets = (
         parse_presets(raw["color_presets"], "color_presets") if "color_presets" in raw else DEFAULT_PRESETS
     )
-    lights = parse_lights(raw.get("lights"))
-    plugs = parse_plugs(raw.get("plugs"))
+    lights = parse_lights(_with_defaults(raw.get("lights"), defaults["lights"]))
+    plugs = parse_plugs(_with_defaults(raw.get("plugs"), defaults["plugs"]))
     remotes = parse_remotes(raw.get("remotes"), KnownDevices(lights, plugs, presets))
     if not (nodes or thermostats or lights or plugs or remotes):
         raise ConfigError(

@@ -78,6 +78,17 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
   reports, rounded to `setpoint.step` (default 0.5, halves round up). The CLI talks to matterjs-server directly,
   so it works while the daemon runs. `thermostat status` shows OFFLINE for devices the server cannot reach.
 
+### Defaults per device type
+
+    "defaults": { "thermostats": { "setpoint": { "max": 25 }, "window": { "open_delay_seconds": 20 } },
+                  "lights":      { "kelvin": { "min": 2200, "max": 6500 } },
+                  "plugs":       { "window": { "restore_state": true }, "schedule": [ { "time": "23:00", "on": false } ] } }
+
+- Optional. Every `thermostats` / `lights` / `plugs` entry starts from the matching block and overrides it. Any
+  per-device setting can have a default except `node_id` and `name`.
+- Objects merge key by key (a thermostat with `"window": { "sensors": [12] }` still gets the default
+  `open_delay_seconds`); lists such as `schedule` or `window.sensors` are replaced as a whole.
+
 ### Schedule
 
     { "node_id": 21, "name": "Living room",

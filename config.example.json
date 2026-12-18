@@ -18,6 +18,12 @@
     { "node_id": 13, "name": "Bedroom window", "alert_timeout_seconds": 120, "quiet_hours": ["22:00", "07:00"] }
   ],
 
+  "defaults": {
+    "thermostats": { "setpoint": { "min": 5.5, "max": 25 }, "window": { "open_delay_seconds": 20, "restore_setpoint": true } },
+    "lights": { "kelvin": { "min": 2200, "max": 6500 } },
+    "plugs": { "window": { "open_delay_seconds": 20, "restore_state": true } }
+  },
+
   "thermostats": [
     {
       "node_id": 21,
