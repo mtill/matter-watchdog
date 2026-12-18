@@ -95,6 +95,24 @@ At least one of `sensors`, `thermostats`, `lights`, `plugs`, `remotes` is needed
 - Our own writes are trusted for 15 s over the device's last report, so a window opening right after a write remembers
   the value just written, not the stale one.
 
+### Schedule for lights and plugs
+
+    { "node_id": 40, "name": "Living room bulb",
+      "schedule": [ { "time": "07:00", "brightness_percent": 80, "kelvin": 4000 },
+                    { "time": "20:00", "rgb": "#ff8800" },
+                    { "time": "23:00", "on": false } ] }
+    { "node_id": 50, "name": "Garden plug",
+      "schedule": [ { "time": "07:00", "on": true }, { "time": "22:00", "on": false } ] }
+
+- Same rules as the thermostat schedule: every day at `time` (`HH:MM`, local time), unique times, nothing applied at
+  daemon start, failed commands retried every 30 s until a newer entry is due, restart needed to change.
+- Plug entry: `"on": true` or `false` (required).
+- Light entry: `"on": false` switches off; otherwise the light is switched on, optionally with `brightness_percent`
+  (1-100) and/or a colour (`kelvin` within the light's range, or `rgb`) - the same fields as `default`. `{ "time": "06:00" }`
+  alone just switches on. `"on": false` cannot be combined with brightness or colour.
+- Plug with an open window (switched off by the window handling): a scheduled "on" is left to the restore when the
+  windows close; a scheduled "off" cancels that restore. Lights have no window handling.
+
 ### Window-open handling
 
     { "node_id": 21, "name": "Living room",
@@ -270,6 +288,7 @@ websocket frame is logged with a traceback and the daemon keeps running; a faili
               │    └─ commands.py       device_command helper shared by both
               ├─ remote_control.py  RemoteController: BILRESA button events -> light / plug commands
               ├─ thermostat_schedule.py  ThermostatScheduler: daily setpoints per thermostat (schedule.py = time logic)
+              ├─ device_schedule.py  daily on/off (plugs) and on/off/colour/brightness (lights) schedules
               ├─ window_control.py  lower setpoint while windows are open, restore afterwards
               ├─ plug_window_control.py  switch plugs off while windows are open, on again afterwards
               │    └─ state_store.py       remembers the pre-window setpoint / plug state (JSON, survives restarts)

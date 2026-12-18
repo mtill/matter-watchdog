@@ -15,6 +15,7 @@ from .availability import AvailabilityMonitor, watched_node_names
 from .client import MatterClient
 from .config import Config
 from .connection_monitor import ConnectionMonitor
+from .device_schedule import DeviceScheduler, light_scheduler, plug_scheduler
 from .dispatch import EventDispatcher
 from .lights import LightService, LightTracker
 from .notifier import ScriptNotifier, TcpBuzzerNotifier
@@ -37,14 +38,14 @@ class Daemon:
     plugs: PlugTracker
     summary: str
     connection_monitor: ConnectionMonitor | None = None
-    scheduler: ThermostatScheduler | None = None
+    schedulers: list[ThermostatScheduler | DeviceScheduler] = field(default_factory=list)
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
     def start(self) -> None:
         if self.connection_monitor is not None:
             self.connection_monitor.start()  # the link counts as down until the client connects
-        if self.scheduler is not None:
-            self.scheduler.start()
+        for scheduler in self.schedulers:
+            scheduler.start()
 
     async def pump(self) -> None:
         """Process events until cancelled."""
@@ -106,9 +107,16 @@ def build_daemon(config: Config) -> Daemon:
     scheduler = ThermostatScheduler(config, thermostat_service, setpoint_memory)
     windows = window_controller if window_controller.enabled else None
     plug_service = PlugService(config, client, plug_tracker)
-    plug_window_controller = PlugWindowController(config, plug_service, PlugStateMemory(state_file))
+    plug_memory = PlugStateMemory(state_file)
+    plug_window_controller = PlugWindowController(config, plug_service, plug_memory)
     plug_windows = plug_window_controller if plug_window_controller.enabled else None
-    remote_controller = RemoteController(config, LightService(config, client, light_tracker), plug_service)
+    light_service = LightService(config, client, light_tracker)
+    schedulers = [
+        s
+        for s in (scheduler, plug_scheduler(config, plug_service, plug_memory), light_scheduler(config, light_service))
+        if s.enabled
+    ]
+    remote_controller = RemoteController(config, light_service, plug_service)
     remotes = remote_controller if remote_controller.enabled else None
     connection_monitor, availability = _build_alerts(config)
 
@@ -127,11 +135,11 @@ def build_daemon(config: Config) -> Daemon:
         thermostats=thermostats,
         plugs=plug_tracker,
         summary=_summary(config),
-        scheduler=scheduler if scheduler.enabled else None,
+        schedulers=schedulers,
         connection_monitor=connection_monitor,
         closers=[
             m.aclose
-            for m in (alarms, windows, plug_windows, remotes, scheduler, connection_monitor, availability)
+            for m in (alarms, windows, plug_windows, remotes, *schedulers, connection_monitor, availability)
             if m is not None
         ],
     )

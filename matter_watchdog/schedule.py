@@ -1,4 +1,4 @@
-"""Daily thermostat schedule: pure time logic, independent of everything else."""
+"""Daily schedule: pure time logic, independent of everything else (any entry with a `time` works)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,17 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import Protocol, TypeVar
 
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class _Timed(Protocol):
+    @property
+    def time(self) -> time: ...
+
+
+E = TypeVar("E", bound=_Timed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,9 +33,9 @@ def parse_time(value: object) -> time:
     return time.fromisoformat(value)
 
 
-def last_due(entries: Iterable[ScheduleEntry], since: datetime, now: datetime) -> ScheduleEntry | None:
+def last_due(entries: Iterable[E], since: datetime, now: datetime) -> E | None:
     """The most recent entry that became due after `since` up to and including `now`, if any."""
-    best: ScheduleEntry | None = None
+    best: E | None = None
     best_at: datetime | None = None
     for entry in entries:
         at = datetime.combine(now.date(), entry.time, tzinfo=now.tzinfo)

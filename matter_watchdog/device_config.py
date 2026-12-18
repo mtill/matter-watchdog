@@ -10,10 +10,12 @@ direction), scroll (other direction) and the press button. By default channel c 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import time
 from typing import Any
 
+from .schedule import parse_time
 from .validation import (
     ConfigError,
     as_boolean,
@@ -90,6 +92,23 @@ class LightDefault:
 
 
 @dataclass(frozen=True, slots=True)
+class LightScheduleEntry:
+    """Every day at `time`: switch off (`on` False), or on with an optional brightness and/or colour."""
+
+    time: time
+    on: bool = True
+    setting: LightDefault | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlugScheduleEntry:
+    """Every day at `time` the plug is switched on or off."""
+
+    time: time
+    on: bool
+
+
+@dataclass(frozen=True, slots=True)
 class LightConfig:
     node_id: int
     name: str
@@ -97,6 +116,7 @@ class LightConfig:
     min_kelvin: int = DEFAULT_LIGHT_MIN_KELVIN
     max_kelvin: int = DEFAULT_LIGHT_MAX_KELVIN
     default: LightDefault | None = None
+    schedule: tuple[LightScheduleEntry, ...] = ()  # sorted by time
 
     @property
     def label(self) -> str:
@@ -117,6 +137,7 @@ class PlugConfig:
     window_open_delay: float = DEFAULT_WINDOW_OPEN_DELAY
     window_repeat_interval: float = DEFAULT_WINDOW_REPEAT_INTERVAL
     window_restore: bool = True
+    schedule: tuple[PlugScheduleEntry, ...] = ()  # sorted by time
 
     @property
     def label(self) -> str:
@@ -198,10 +219,12 @@ def parse_presets(raw: Any, label: str) -> tuple[ColorPreset, ...]:
 # --- lights -----------------------------------------------------------------
 
 
-def _parse_default(raw: Any, label: str, min_kelvin: int, max_kelvin: int) -> LightDefault | None:
+def _parse_default(
+    raw: Any, label: str, min_kelvin: int, max_kelvin: int, key: str = "default"
+) -> LightDefault | None:
     if raw is None:
         return None
-    where = f"{label}: default"
+    where = f"{label}: {key}"
     default = as_object(raw, where)
     check_keys(default, ("brightness_percent", "kelvin", "rgb"), where)
     if "kelvin" in default and "rgb" in default:
@@ -224,10 +247,50 @@ def _parse_default(raw: Any, label: str, min_kelvin: int, max_kelvin: int) -> Li
     return LightDefault(brightness, color)
 
 
+def _parse_entries(raw: Any, label: str, parse_one: Callable[[dict[str, Any], str], Any]) -> tuple[Any, ...]:
+    """A device's `schedule` list: each item parsed by `parse_one(item, where)`; times unique, sorted."""
+    entries = []
+    for i, item in enumerate(as_list(raw, f"{label}: schedule")):
+        where = f"{label}: schedule[{i}]"
+        item = as_object(item, where)
+        try:
+            at = parse_time(item.get("time"))
+        except ValueError as e:
+            raise ConfigError(f"{where}: invalid time: {e}") from e
+        entries.append(parse_one(item, where, at))
+    if len({e.time for e in entries}) != len(entries):
+        raise ConfigError(f"{label}: schedule has two entries at the same time")
+    return tuple(sorted(entries, key=lambda e: e.time))
+
+
+def _parse_light_schedule(raw: Any, label: str, min_kelvin: int, max_kelvin: int) -> tuple[LightScheduleEntry, ...]:
+    def one(item: dict[str, Any], where: str, at: time) -> LightScheduleEntry:
+        check_keys(item, ("time", "on", "brightness_percent", "kelvin", "rgb"), where)
+        on = as_boolean(item.get("on", True), f"{where}: on")
+        settings = {k: v for k, v in item.items() if k not in ("time", "on")}
+        if not on:
+            if settings:
+                raise ConfigError(f"{where}: an entry with \"on\": false cannot also set brightness or colour")
+            return LightScheduleEntry(at, on=False)
+        return LightScheduleEntry(at, True, _parse_default(settings or None, where, min_kelvin, max_kelvin, "entry"))
+
+    return _parse_entries(raw, label, one)
+
+
+def _parse_plug_schedule(raw: Any, label: str) -> tuple[PlugScheduleEntry, ...]:
+    def one(item: dict[str, Any], where: str, at: time) -> PlugScheduleEntry:
+        check_keys(item, ("time", "on"), where)
+        if "on" not in item:
+            raise ConfigError(f'{where}: "on" (true or false) is required')
+        return PlugScheduleEntry(at, as_boolean(item["on"], f"{where}: on"))
+
+    return _parse_entries(raw, label, one)
+
+
 def parse_light(raw: dict[str, Any], node_id: int) -> LightConfig:
     name = as_name(raw, "Light", node_id)
     label = f"Light {node_id} ({name})"
-    check_keys(raw, ("node_id", "name", "endpoint", "kelvin", "default"), label)
+    check_keys(raw, ("node_id", "name", "endpoint", "kelvin", "default", "schedule"), label)
     kelvin = as_object(raw.get("kelvin"), f"{label}: kelvin")
     check_keys(kelvin, ("min", "max"), f"{label}: kelvin")
     min_kelvin = as_integer(kelvin.get("min", DEFAULT_LIGHT_MIN_KELVIN), f"{label}: kelvin.min", minimum=1000)
@@ -241,6 +304,7 @@ def parse_light(raw: dict[str, Any], node_id: int) -> LightConfig:
         min_kelvin=min_kelvin,
         max_kelvin=max_kelvin,
         default=_parse_default(raw.get("default"), label, min_kelvin, max_kelvin),
+        schedule=_parse_light_schedule(raw.get("schedule"), label, min_kelvin, max_kelvin),
     )
 
 
@@ -254,7 +318,7 @@ def parse_lights(raw_lights: Any) -> dict[int, LightConfig]:
 def parse_plug(raw: dict[str, Any], node_id: int) -> PlugConfig:
     name = as_name(raw, "Plug", node_id)
     label = f"Plug {node_id} ({name})"
-    check_keys(raw, ("node_id", "name", "endpoint", "window"), label)
+    check_keys(raw, ("node_id", "name", "endpoint", "window", "schedule"), label)
     window = as_object(raw.get("window"), f"{label}: window")
     check_keys(window, ("sensors", "open_delay_seconds", "repeat_interval_seconds", "restore_state"), f"{label}: window")
     return PlugConfig(
@@ -270,6 +334,7 @@ def parse_plug(raw: dict[str, Any], node_id: int) -> PlugConfig:
             f"{label}: window.repeat_interval_seconds",
         ),
         window_restore=as_boolean(window.get("restore_state", True), f"{label}: window.restore_state"),
+        schedule=_parse_plug_schedule(raw.get("schedule"), label),
     )
 
 
@@ -474,7 +539,9 @@ __all__ = [
     "KnownDevices",
     "LightConfig",
     "LightDefault",
+    "LightScheduleEntry",
     "PlugConfig",
+    "PlugScheduleEntry",
     "RemoteConfig",
     "WheelBinding",
     "parse_lights",

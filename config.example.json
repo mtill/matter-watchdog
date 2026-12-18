@@ -33,7 +33,12 @@
       "node_id": 40,
       "name": "Living room bulb",
       "kelvin": { "min": 2200, "max": 6500 },
-      "default": { "brightness_percent": 60, "kelvin": 2700 }
+      "default": { "brightness_percent": 60, "kelvin": 2700 },
+      "schedule": [
+        { "time": "07:00", "brightness_percent": 80, "kelvin": 4000 },
+        { "time": "20:00", "brightness_percent": 40, "rgb": "#ff8800" },
+        { "time": "23:00", "on": false }
+      ]
     }
   ],
 
@@ -41,6 +46,7 @@
     {
       "node_id": 50,
       "name": "Garden plug",
+      "schedule": [ { "time": "07:00", "on": true }, { "time": "22:00", "on": false } ],
       "window": { "sensors": [12], "open_delay_seconds": 20, "repeat_interval_seconds": 30, "restore_state": true }
     }
   ],
