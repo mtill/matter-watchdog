@@ -1,10 +1,6 @@
-"""Remembers what a window-open handler changed, so it can be undone afterwards.
+"""The small JSON file behind the rules' persistent `w.state` (survives daemon restarts).
 
-* `SetpointMemory` - each thermostat's setpoint from before a window lowered it.
-* `PlugStateMemory` - which plugs were on before a window switched them off.
-
-Both are persisted to one small JSON file (a section each) so the values survive a daemon restart
-while a window is open. With `path=None` they are kept in memory only.
+With `path=None` it is kept in memory only. Each user owns one top-level section.
 """
 
 from __future__ import annotations
@@ -16,9 +12,6 @@ from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
-
-_SETPOINTS = "previous_setpoints"
-_PLUG_STATES = "previous_plug_states"
 
 
 class StateFile:
@@ -62,62 +55,3 @@ class StateFile:
             os.replace(tmp, self._path)  # atomic
         except OSError as e:
             log.error("Could not write state file %s: %s", self._path, e)
-
-
-def _as_store(store: StateFile | Path | None) -> StateFile:
-    return store if isinstance(store, StateFile) else StateFile(store)
-
-
-class SetpointMemory:
-    def __init__(self, store: StateFile | Path | None = None) -> None:
-        self._store = _as_store(store)
-        self._data: dict[int, float] = {}
-        for key, value in self._store.section(_SETPOINTS).items():
-            try:
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    self._data[int(key)] = float(value)
-            except ValueError:
-                log.error("Ignoring invalid saved setpoint entry %r.", key)
-
-    def get(self, node_id: int) -> float | None:
-        return self._data.get(node_id)
-
-    def set(self, node_id: int, celsius: float) -> None:
-        self._data[node_id] = celsius
-        self._save()
-
-    def clear(self, node_id: int) -> None:
-        if self._data.pop(node_id, None) is not None:
-            self._save()
-
-    def _save(self) -> None:
-        self._store.update(_SETPOINTS, {str(k): v for k, v in self._data.items()})
-
-
-class PlugStateMemory:
-    """Plugs that were switched on before a window switched them off (and so are to be switched on again)."""
-
-    def __init__(self, store: StateFile | Path | None = None) -> None:
-        self._store = _as_store(store)
-        self._was_on: set[int] = set()
-        for key, value in self._store.section(_PLUG_STATES).items():
-            try:
-                if value is True:
-                    self._was_on.add(int(key))
-            except ValueError:
-                log.error("Ignoring invalid saved plug entry %r.", key)
-
-    def was_on(self, node_id: int) -> bool:
-        return node_id in self._was_on
-
-    def remember_on(self, node_id: int) -> None:
-        self._was_on.add(node_id)
-        self._save()
-
-    def clear(self, node_id: int) -> None:
-        if node_id in self._was_on:
-            self._was_on.discard(node_id)
-            self._save()
-
-    def _save(self) -> None:
-        self._store.update(_PLUG_STATES, {str(k): True for k in sorted(self._was_on)})

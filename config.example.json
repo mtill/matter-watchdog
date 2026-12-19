@@ -1,111 +1,56 @@
 {
   "server": { "url": "ws://localhost:5580/ws" },
 
-  "buzzer": {
-    "host": "192.168.1.50",
-    "port": 9000,
-    "cancel_window_seconds": 2,
-    "defaults": {
-      "payload": "ALARM",
-      "alert_timeout_seconds": 45,
-      "max_sends": 3,
-      "repeat_interval_seconds": 60
-    }
-  },
+  "buzzer": { "host": "192.168.1.50", "port": 9000 },
+  "alerts": { "script": ["/opt/scripts/send-mail.sh", "--to", "me@example.com"],
+              "ntfy": { "url": "https://ntfy.sh", "topic": "my-home-alerts", "token_env": "NTFY_TOKEN" },
+              "telegram": { "bot_token_env": "TELEGRAM_BOT_TOKEN", "chat_id": "123456789" },
+              "cooldown_seconds": 60, "max_per_hour": 30 },
 
-  "sensors": [
-    { "node_id": 12, "name": "Front door" },
-    { "node_id": 13, "name": "Bedroom window", "alert_timeout_seconds": 120, "quiet_hours": ["22:00", "07:00"] },
-    { "node_id": 14, "name": "Kitchen window", "extra_alerts": [
-        { "timeout_seconds": 600, "months": [11, 12, 1, 2, 3] },
-        { "timeout_seconds": 300, "hours": ["21:00", "06:00"] }
-      ] }
-  ],
+  "sensors":     [ { "node_id": 12, "name": "Front door" },
+                   { "node_id": 13, "name": "Bedroom window" },
+                   { "node_id": 14, "name": "Kitchen window" } ],
+  "thermostats": [ { "node_id": 21, "name": "Living room", "setpoint": { "min": 5.5, "max": 25 } },
+                   { "node_id": 22, "name": "Bedroom",     "setpoint": { "min": 5.5, "max": 25 } } ],
+  "lights":      [ { "node_id": 40, "name": "Living room bulb" } ],
+  "plugs":       [ { "node_id": 50, "name": "Garden plug" } ],
+  "remotes":     [ { "node_id": 30, "name": "Living room remote" } ],
 
-  "defaults": {
-    "thermostats": { "setpoint": { "min": 5.5, "max": 25 }, "window": { "open_delay_seconds": 20, "restore_setpoint": true } },
-    "lights": { "kelvin": { "min": 2200, "max": 6500 } },
-    "plugs": { "window": { "open_delay_seconds": 20, "restore_state": true } }
-  },
-
-  "thermostats": [
-    {
-      "node_id": 21,
-      "name": "Living room",
-      "setpoint": { "min": 5.5, "max": 30, "step": 0.5 },
-      "schedule": [ { "time": "20:00", "setpoint": 5.5 }, { "time": "06:00", "setpoint": 18 } ],
-      "window": { "sensors": [12, 13], "open_delay_seconds": 20, "repeat_interval_seconds": 30, "restore_setpoint": true }
-    }
-  ],
-
-  "lights": [
-    {
-      "node_id": 40,
-      "name": "Living room bulb",
-      "kelvin": { "min": 2200, "max": 6500 },
-      "default": { "brightness_percent": 60, "kelvin": 2700 },
-      "schedule": [
-        { "time": "07:00", "brightness_percent": 80, "kelvin": 4000 },
-        { "time": "20:00", "brightness_percent": 40, "rgb": "#ff8800" },
-        { "time": "23:00", "on": false }
-      ]
-    }
-  ],
-
-  "plugs": [
-    {
-      "node_id": 50,
-      "name": "Garden plug",
-      "schedule": [ { "time": "07:00", "on": true }, { "time": "22:00", "on": false } ],
-      "window": { "sensors": [12], "open_delay_seconds": 20, "repeat_interval_seconds": 30, "restore_state": true }
-    }
-  ],
-
-  "remotes": [
-    {
-      "node_id": 30,
-      "name": "Living room remote",
-      "type": "scroll_wheel",
-      "channels": [
-        {
-          "channel": 1,
-          "lights": [40],
-          "press": { "double": "reset", "long": "brightness_down" },
-          "hold": { "mode": "move", "rate_percent_per_second": 40 }
+  "rules": {
+    "dir": "rules",
+    "settings": {
+      "heating": {
+        "default": {
+          "schedule": [ { "at": "20:00", "setpoint": 5.5 },
+                        { "at": "06:00", "setpoint": 18 } ],
+          "window":   { "sensors": [13, 14], "delay": 20 }
         },
-        {
-          "channel": 2,
-          "lights": [40],
-          "plugs": [50],
-          "scroll": { "mode": "color_temperature", "step_mireds": 15 },
-          "press": { "single": "toggle", "double": "next_color", "triple": "previous_color", "long": "none" }
-        },
-        { "channel": 3, "plugs": [50] }
-      ]
-    }
-  ],
-
-  "color_presets": [
-    { "name": "warm", "kelvin": 2700 },
-    { "name": "orange", "rgb": "#ff8800" }
-  ],
-
-  "alerts": {
-    "script": ["/opt/scripts/send-mail.sh", "--to", "me@example.com"],
-    "script_timeout_seconds": 60,
-    "connection_lost": {
-      "after_seconds": 300,
-      "message": "matter-watchdog: {url} unreachable for {minutes} minutes - NOT watching anything.",
-      "restored_message": "matter-watchdog: {url} is back after {minutes} minutes.",
-      "max_sends": 1,
-      "repeat_interval_seconds": 600
-    },
-    "node_offline": {
-      "after_seconds": 900,
-      "message": "matter-watchdog: {name} (node {node_id}) offline for {minutes} minutes.",
-      "restored_message": "matter-watchdog: {name} (node {node_id}) is back online."
+        "devices": {
+          "22": { "schedule": [ { "at": "22:00", "setpoint": 16 },
+                                { "at": "07:00", "setpoint": 19, "weekdays": ["mon", "tue", "wed", "thu", "fri"] } ],
+                  "window":   { "sensors": [13] },
+                  "manual_hold": 3 }
+        }
+      },
+      "heating_watch": {
+        "default": { "stale_minutes": 120,
+                     "no_rise": { "demand_percent": 50, "after_minutes": 90, "min_rise": 0.3 },
+                     "window_open": { "sensors": [13, 14], "after_minutes": 180 } }
+      },
+      "boost": { "remote": 30, "channel": 3, "thermostats": [21, 22], "setpoint": 22, "hours": 2 },
+      "schedules": {
+        "lights": { "devices": { "40": { "schedule": [ { "at": "07:00", "brightness": 80, "kelvin": 4000 },
+                                                       { "at": "20:00", "brightness": 40, "kelvin": 2700 },
+                                                       { "at": "23:00", "on": false } ] } } },
+        "plugs":  { "devices": { "50": { "catch_up": false,
+                                         "schedule": [ { "at": "07:00", "on": true, "weekdays": ["mon", "tue", "wed", "thu", "fri"] },
+                                                       { "at": "22:00", "on": false } ] } } }
+      },
+      "window_plug": {
+        "default": { "sensors": [12], "delay": 20 },
+        "devices": { "50": {} }
+      }
     }
   },
-
-  "state_file": "watchdog_state.json"
+  "data_dir": "data"
 }

@@ -15,13 +15,14 @@ from pathlib import Path
 
 import websockets
 
-from . import cli_lights, cli_plugs
-from .app import run
+from . import cli_lights, cli_plugs, cli_status
+from .app import build_daemon, run
 from .cli_common import load_tracker
 from .client import MatterCommandError, NotConnectedError, connect
 from .config import Config, ConfigError, load_config
 from .lights import LightError
 from .plugs import PlugError
+from .rules import RulesError
 from .thermostat import ThermostatError, ThermostatService, ThermostatTracker
 
 
@@ -44,6 +45,15 @@ def build_parser() -> argparse.ArgumentParser:
     set_parser = actions.add_parser("set", help="set the heating setpoint")
     set_parser.add_argument("node", type=int)
     set_parser.add_argument("celsius", type=float)
+    rules = sub.add_parser("rules", help="Python rules")
+    rule_actions = rules.add_subparsers(dest="action", required=True)
+    rule_actions.add_parser("check", help="load the rule files and list what they registered (no connection)")
+    rule_actions.add_parser("status", help="what the running daemon is doing: devices, schedules, overrides")
+    history = rule_actions.add_parser("history", help="what changed and what the rules did (the history file)")
+    history.add_argument("-n", "--last", type=int, default=40, help="show the last N records (default 40)")
+    history.add_argument("--node", type=int, help="only this device")
+    history.add_argument("--since", help="only the last period, e.g. 90m, 6h, 2d")
+    history.add_argument("--type", dest="types", action="append", help="only this record type (repeatable)")
     cli_lights.add_parsers(sub)
     cli_plugs.add_parsers(sub)
     return parser
@@ -83,10 +93,29 @@ async def _set(config: Config, node_id: int, celsius: float) -> int:
     return 0
 
 
-def _dispatch(command: str, args: argparse.Namespace, config: Config) -> int:
+def _check_rules(config: Config) -> int:
+    """Import the rule files exactly like the daemon does and show what they registered."""
+    if config.rules is None:
+        print("No 'rules' section in the config.", file=sys.stderr)
+        return 2
+    daemon = build_daemon(config)
+    assert daemon.rules is not None
+    print(f"{len(daemon.rules.modules)} rule file(s): {', '.join(daemon.rules.modules) or '-'}")
+    for line in daemon.rules.describe():
+        print(f"  {line}")
+    return 0
+
+
+def _dispatch(command: str, args: argparse.Namespace, config: Config, config_path: Path | None = None) -> int:
     if command == "run":
-        asyncio.run(run(config))
+        asyncio.run(run(config, config_path))
         return 0
+    if command == "rules":
+        if args.action == "status":
+            return cli_status.show_status(config)
+        if args.action == "history":
+            return cli_status.show_history(config, args)
+        return _check_rules(config)
     if command == "light":
         return asyncio.run(cli_lights.run_light(config, args))
     if command == "remote":
@@ -112,9 +141,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        return _dispatch(command, args, config)
+        return _dispatch(command, args, config, args.config)
     except KeyboardInterrupt:
         return 0  # e.g. Ctrl-C ends `remote monitor`
+    except RulesError as e:
+        print(f"Rules error: {e}", file=sys.stderr)
+        return 2
     except (ThermostatError, LightError, PlugError, MatterCommandError, NotConnectedError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
     except (OSError, websockets.WebSocketException, TimeoutError) as e:

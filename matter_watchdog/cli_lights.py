@@ -97,19 +97,9 @@ async def run_light(config: Config, args: argparse.Namespace) -> int:
 
 
 def describe_endpoint(config: Config, node_id: int, endpoint: int) -> str:
-    """Which configured control this endpoint is (so the monitor output can be checked against the config)."""
+    """Whether the remote is in the inventory, and the endpoint number to use in a rule."""
     remote = config.remotes.get(node_id)
-    if remote is None:
-        return "not a configured remote"
-    for wheel in remote.wheels:
-        if endpoint == wheel.up_endpoint:
-            return f"scroll UP ({wheel.mode})"
-        if endpoint == wheel.down_endpoint:
-            return f"scroll DOWN ({wheel.mode})"
-    for button in remote.buttons:
-        if endpoint == button.endpoint:
-            return "press button"
-    return "endpoint not used in the config"
+    return f"endpoint {endpoint} of {remote.name}" if remote else f"endpoint {endpoint}"
 
 
 def _print_raw(frame: dict, node: int | None) -> None:

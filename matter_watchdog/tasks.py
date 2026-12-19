@@ -31,6 +31,9 @@ class KeyedTasks(Generic[K]):
         task.add_done_callback(forget)
         return task
 
+    def keys(self) -> list[K]:
+        return list(self._tasks)
+
     def cancel(self, key: K) -> bool:
         """Cancel the task under `key`; True if there was one."""
         task = self._tasks.pop(key, None)

@@ -66,6 +66,11 @@ class FieldTracker(Generic[D, S]):
         self._new_state = state_type
         self._fields = fields
         self._states: dict[int, S] = {}
+        self._listeners: list[Callable[[D, str, Any, Any], None]] = []
+
+    def add_listener(self, listener: Callable[[D, str, Any, Any], None]) -> None:
+        """`listener(device, field, old, new)` is called after every change (used by the Python rules)."""
+        self._listeners.append(listener)
 
     def state(self, node_id: int) -> S | None:
         return self._states.get(node_id)
@@ -87,6 +92,11 @@ class FieldTracker(Generic[D, S]):
             return
         self._states[device.node_id] = replace(state, **{field: value})  # type: ignore[type-var]
         self._changed(device, field, old, value)
+        for listener in self._listeners:
+            try:
+                listener(device, field, old, value)
+            except Exception:
+                log.exception("Change listener failed for %s.%s", device.label, field)
 
     def _changed(self, device: D, field: str, old: Any, value: Any) -> None:
         """Called after a field of `device` changed from `old` to `value`."""

@@ -1,4 +1,8 @@
-"""Composition root for the daemon: builds the components, wires them, owns the lifecycle."""
+"""Composition root for the daemon: builds the components, wires them, owns the lifecycle.
+
+The daemon itself has no behaviour: it keeps the connection to matterjs-server, tracks device state and
+hands every event to the Python rules (rules/). Handler failures are isolated (dispatch.py).
+"""
 
 from __future__ import annotations
 
@@ -8,23 +12,26 @@ import logging
 import shutil
 import signal
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
-from .alarm import AlarmManager
-from .availability import AvailabilityMonitor, watched_node_names
 from .client import MatterClient
-from .config import Config
-from .connection_monitor import ConnectionMonitor
-from .device_schedule import DeviceScheduler, light_scheduler, plug_scheduler, thermostat_scheduler
+from .config import Config, ConfigError, load_config
 from .dispatch import EventDispatcher
+from .history import History
 from .lights import LightService, LightTracker
-from .notifier import ScriptNotifier, TcpBuzzerNotifier
-from .plug_window_control import PlugWindowController
+from .notifier import (
+    MultiNotifier,
+    Notifier,
+    NtfyNotifier,
+    ScriptNotifier,
+    TcpBuzzerNotifier,
+    TelegramNotifier,
+)
 from .plugs import PlugService, PlugTracker
-from .remote_control import RemoteController
-from .state_store import PlugStateMemory, SetpointMemory, StateFile
+from .rules import RuleEngine, RulesError, load_rules
+from .state_store import StateFile
 from .thermostat import ThermostatService, ThermostatTracker
-from .window_control import WindowController
 
 log = logging.getLogger(__name__)
 
@@ -33,18 +40,31 @@ log = logging.getLogger(__name__)
 class Daemon:
     client: MatterClient
     dispatcher: EventDispatcher
-    thermostats: ThermostatTracker
-    plugs: PlugTracker
     summary: str
-    connection_monitor: ConnectionMonitor | None = None
-    schedulers: list[DeviceScheduler] = field(default_factory=list)
+    rules: RuleEngine | None = None
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    config: Config | None = None
+
+    def reload(self, config_path: Path) -> bool:
+        """Re-read the config file and swap in its rules / settings (SIGHUP). On any problem the running
+        rules stay untouched. Returns True if the new rules are active."""
+        if self.rules is None or self.config is None:
+            log.warning("Reload: no rules are configured.")
+            return False
+        try:
+            new = load_config(config_path)
+            if replace(new, rules=None) != replace(self.config, rules=None):
+                log.warning("Reload: only the 'rules' section is reloaded; restart to apply the other changes.")
+            names = self.rules.reload(new)
+        except (ConfigError, RulesError) as e:
+            log.error("Reload failed - the previous rules keep running: %s", e)
+            return False
+        log.info("Reloaded %d rule file(s): %s.", len(names), ", ".join(names) or "-")
+        return True
 
     def start(self) -> None:
-        if self.connection_monitor is not None:
-            self.connection_monitor.start()  # the link counts as down until the client connects
-        for scheduler in self.schedulers:
-            scheduler.start()
+        if self.rules is not None:
+            self.rules.start()
 
     async def pump(self) -> None:
         """Process events until cancelled."""
@@ -56,98 +76,67 @@ class Daemon:
             await close()
 
 
-def _build_alerts(config: Config) -> tuple[ConnectionMonitor | None, AvailabilityMonitor | None]:
-    """The e-mail alerts (connection lost, device offline); both need `alerts.script`."""
-    script = config.alert_script
-    if script is None:
-        return None, None
-    if shutil.which(script.command[0]) is None:
-        log.error("alerts.script %r was not found or is not executable - alerts will fail!", script.command[0])
-    notifier = ScriptNotifier(script.command, script.timeout)
-    connection = (
-        ConnectionMonitor(config.connection_alert, notifier, config.websocket_url)
-        if config.connection_alert
-        else None
-    )
-    availability = (
-        AvailabilityMonitor(config.node_offline_alert, notifier, watched_node_names(config))
-        if config.node_offline_alert
-        else None
-    )
-    return connection, availability
-
-
-def _summary(config: Config) -> str:
-    text = f"Watching {len(config.nodes)} sensor(s) and {len(config.thermostats)} thermostat(s)"
-    if config.lights or config.plugs or config.remotes:
-        text += (
-            f"; {len(config.lights)} light(s) and {len(config.plugs)} plug(s), "
-            f"{len(config.remotes)} remote(s)"
-        )
-    if config.connection_alert:
-        text += f"; alerting after {config.connection_alert.after:g}s without a connection"
-    if config.node_offline_alert:
-        text += f"; alerting when a device is offline for {config.node_offline_alert.after:g}s"
-    return text
+def _alert_notifier(config: Config) -> MultiNotifier | None:
+    """Every configured channel (script, ntfy, telegram); None if there is none."""
+    channels: list[tuple[str, Notifier]] = []
+    if (script := config.alert_script) is not None:
+        if shutil.which(script.command[0]) is None:
+            log.error("alerts.script %r was not found or is not executable - alerts will fail!", script.command[0])
+        channels.append(("script", ScriptNotifier(script.command, script.timeout)))
+    if (ntfy := config.alert_ntfy) is not None:
+        channels.append(("ntfy", NtfyNotifier(ntfy.url, ntfy.topic, token=ntfy.token, priority=ntfy.priority, timeout=ntfy.timeout)))
+    if (telegram := config.alert_telegram) is not None:
+        channels.append(("telegram", TelegramNotifier(telegram.bot_token, telegram.chat_id, timeout=telegram.timeout)))
+    return MultiNotifier(channels) if channels else None
 
 
 def build_daemon(config: Config) -> Daemon:
-    notifier = TcpBuzzerNotifier(config.buzzer.host, config.buzzer.port) if config.buzzer else None
-    alarms = AlarmManager(config, notifier) if config.nodes and notifier else None
-    thermostats = ThermostatTracker(config)
-    plug_tracker = PlugTracker(config)
-    light_tracker = LightTracker(config)
     client = MatterClient(config.websocket_url)
+    thermostats = ThermostatTracker(config)
+    light_tracker = LightTracker(config)
+    plug_tracker = PlugTracker(config)
 
-    state_file = StateFile(config.state_file)
-    thermostat_service = ThermostatService(config, client, thermostats)
-    setpoint_memory = SetpointMemory(state_file)
-    window_controller = WindowController(config, thermostat_service, setpoint_memory)
-    windows = window_controller if window_controller.enabled else None
-    plug_service = PlugService(config, client, plug_tracker)
-    plug_memory = PlugStateMemory(state_file)
-    plug_window_controller = PlugWindowController(config, plug_service, plug_memory)
-    plug_windows = plug_window_controller if plug_window_controller.enabled else None
-    light_service = LightService(config, client, light_tracker)
-    schedulers = [
-        s
-        for s in (
-            thermostat_scheduler(config, thermostat_service, setpoint_memory),
-            plug_scheduler(config, plug_service, plug_memory, plug_window_controller),
-            light_scheduler(config, light_service),
+    rules: RuleEngine | None = None
+    if config.rules is not None:
+        rules = RuleEngine(
+            config,
+            thermostats=(ThermostatService(config, client, thermostats), thermostats),
+            lights=(LightService(config, client, light_tracker), light_tracker),
+            plugs=(PlugService(config, client, plug_tracker), plug_tracker),
+            state_file=StateFile(config.state_file),
+            alert_notifier=_alert_notifier(config),
+            history=History(config.history_file),
+            buzzer=TcpBuzzerNotifier(config.buzzer.host, config.buzzer.port) if config.buzzer else None,
         )
-        if s.enabled
-    ]
-    remote_controller = RemoteController(config, light_service, plug_service)
-    remotes = remote_controller if remote_controller.enabled else None
-    connection_monitor, availability = _build_alerts(config)
+        load_rules(rules, config.rules)
 
+    # Trackers first, then the rules: a rule reads up-to-date state.
     dispatcher = EventDispatcher(
-        sensor_handlers=[h.handle_event for h in (alarms, windows, plug_windows) if h is not None],
-        attribute_handlers=[thermostats.handle_event, light_tracker.handle_event, plug_tracker.handle_event],
-        switch_handlers=[remotes.handle_event] if remotes else [],
-        availability_handlers=[availability.handle_event] if availability else [],
-        connection_handlers=[m.set_connected for m in (connection_monitor, availability) if m is not None],
+        sensor_handlers=[rules.handle_sensor] if rules else [],
+        attribute_handlers=[thermostats.handle_event, light_tracker.handle_event, plug_tracker.handle_event]
+        + ([rules.handle_attribute] if rules else []),
+        switch_handlers=[rules.handle_switch] if rules else [],
+        availability_handlers=[rules.handle_availability] if rules else [],
+        connection_handlers=[rules.handle_connection] if rules else [],
     )
     client.on_connection_change = dispatcher.dispatch_connection
 
-    return Daemon(
-        client=client,
-        dispatcher=dispatcher,
-        thermostats=thermostats,
-        plugs=plug_tracker,
-        summary=_summary(config),
-        schedulers=schedulers,
-        connection_monitor=connection_monitor,
-        closers=[
-            m.aclose
-            for m in (alarms, windows, plug_windows, remotes, *schedulers, connection_monitor, availability)
-            if m is not None
-        ],
-    )
+    devices = (config.sensors, config.thermostats, config.lights, config.plugs, config.remotes)
+    summary = f"Watching {sum(len(d) for d in devices)} device(s)"
+    summary += f"; {len(rules.modules)} rule file(s) loaded" if rules else "; no rules configured - nothing to do"
+    return Daemon(client, dispatcher, summary, rules, closers=[rules.aclose] if rules else [], config=config)
 
 
-async def run(config: Config) -> None:
+def install_reload_handler(loop: asyncio.AbstractEventLoop, daemon: Daemon, config_path: Path) -> bool:
+    """`kill -HUP <pid>` / `systemctl reload` re-reads the rules. False where signals are not available."""
+    try:
+        loop.add_signal_handler(signal.SIGHUP, daemon.reload, config_path)
+    except (NotImplementedError, AttributeError, RuntimeError):
+        return False
+    return True
+
+
+async def run(config: Config, config_path: Path | None = None) -> None:
     daemon = build_daemon(config)
 
     # Graceful shutdown on Ctrl-C and `systemctl stop` (SIGTERM).
@@ -157,6 +146,9 @@ async def run(config: Config) -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):  # e.g. Windows
             loop.add_signal_handler(sig, main_task.cancel)
+
+    if config_path is not None and daemon.rules is not None:
+        install_reload_handler(loop, daemon, config_path)
 
     log.info("%s.", daemon.summary)
     daemon.start()

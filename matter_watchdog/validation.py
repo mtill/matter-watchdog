@@ -78,11 +78,24 @@ def as_list(value: Any, label: str) -> list[Any]:
     return value
 
 
+# Options of the former JSON behaviours: they are Python rules now.
+MOVED_TO_RULES = frozenset({
+    "window", "schedule", "default", "defaults", "color_presets", "channels", "buttons", "type", "scroll",
+    "press", "hold", "extra_alerts", "alert_timeout_seconds", "max_sends", "repeat_interval_seconds", "payload",
+    "quiet_hours", "cancel_window_seconds", "connection_lost", "node_offline",
+})  # fmt: skip
+
+
 def check_keys(raw: Mapping[str, Any], allowed: Iterable[str], label: str) -> None:
     """Reject keys that are not in `allowed` - a typo must not silently fall back to a default."""
     allowed = tuple(allowed)
     for key in raw:
         if key not in allowed:
+            if key in MOVED_TO_RULES:
+                raise ConfigError(
+                    f"{label}: {key!r} is no longer a JSON option - behaviour is written as a Python rule "
+                    "(see 'Python rules' in the README and the examples in rules/)."
+                )
             hint = difflib.get_close_matches(key, allowed, n=1)
             suggestion = f" - did you mean {hint[0]!r}?" if hint else f" (allowed: {', '.join(allowed)})"
             raise ConfigError(f"{label}: unknown key {key!r}{suggestion}")
