@@ -29,6 +29,9 @@ def setup(w):
             raise SetupError(f"battery_alerts[{node}]: needs critical_percent <= warn_percent < 100")
         limits[node] = (warn, critical, cfg.get("remind_days", 0) * 86400)
 
+    if not limits:  # no settings: handle nothing (an empty device list in on_change would mean "every device")
+        return
+
     def severity(node, margin=0):
         d, (warn, critical, _) = w.sensor(node), limits[node]
         found = OK
@@ -70,5 +73,4 @@ def setup(w):
                 await w.sleep(REMIND_CHECK)
                 for node in limits:
                     await check(node, reminder=True)
-        if limits:
-            w.task("battery-reminders", reminders())
+        w.task("battery-reminders", reminders())
