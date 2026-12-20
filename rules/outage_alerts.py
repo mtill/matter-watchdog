@@ -43,8 +43,8 @@ def setup(w):
 
     def connection_down():
         begin(("connection",), w.now(), CONNECTION_AFTER,
-              lambda s: f"matterwatch: {url} unreachable for {minutes(s)} minutes - NOT watching anything.",
-              lambda s: f"matterwatch: {url} is back after {minutes(s)} minutes.")
+              lambda s: f"matter_watchdog: {url} unreachable for {minutes(s)} minutes - NOT watching anything.",
+              lambda s: f"matter_watchdog: {url} is back after {minutes(s)} minutes.")
 
     def device_down(node):
         name, key = w.names[node], f"offline:{node}"
@@ -55,8 +55,8 @@ def setup(w):
             started, sent = w.now(), False
             w.state[key] = {"since": started.isoformat(), "sent": False}
         begin(("node", node), started, DEVICE_AFTER,
-              lambda s: f"matterwatch: {name} (node {node}) offline for {minutes(s)} minutes.",
-              lambda s: f"matterwatch: {name} (node {node}) is back online.", sent)
+              lambda s: f"matter_watchdog: {name} (node {node}) offline for {minutes(s)} minutes.",
+              lambda s: f"matter_watchdog: {name} (node {node}) is back online.", sent)
 
     @w.on_startup
     def watching():

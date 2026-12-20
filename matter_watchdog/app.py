@@ -1,5 +1,5 @@
 """The daemon: connect, track, run the rules. Handles signals (TERM/INT stop, HUP reloads the rules) and keeps a
-status file for `matterwatch status`."""
+status file for `matter_watchdog status`."""
 
 import asyncio
 import contextlib
@@ -17,7 +17,7 @@ from .hub import Hub
 from .rules import RuleSet
 from .tasks import Tasks
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 HEARTBEAT = 60.0  # the status file is rewritten when something changed, and otherwise once a minute (SD-card friendly)
 
 
@@ -83,7 +83,7 @@ async def run(config_path: str | Path) -> int:
     cfg.pid_file.write_text(str(os.getpid()))
     tasks.start(hub.link.run(hub.on_event, hub.on_state), label="link")
     tasks.start(keep_status(hub, rules, cfg.status_file), label="status")
-    log.info("matterwatch running (pid %d).", os.getpid())
+    log.info("matter_watchdog running (pid %d).", os.getpid())
 
     await stop.wait()
     log.info("Shutting down ...")

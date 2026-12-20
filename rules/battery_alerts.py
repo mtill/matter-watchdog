@@ -12,7 +12,7 @@ restart or reload does not message again.
 
 from datetime import datetime
 
-from matterwatch import SetupError, number, positive
+from matter_watchdog import SetupError, number, positive
 
 OPTIONS = {"warn_percent": positive, "critical_percent": positive, "remind_days": number}
 OK, WARNING, CRITICAL = 0, 1, 2
@@ -57,7 +57,7 @@ def setup(w):
             text = f"reminder - {name} (node {node}): battery {LABEL[notified]}"
         w.state[key] = info
         if text:
-            await w.notify(f"matterwatch: {text}" + (f" ({percent:g} %)" if percent is not None else "") + " - replace it soon.")
+            await w.notify(f"matter_watchdog: {text}" + (f" ({percent:g} %)" if percent is not None else "") + " - replace it soon.")
 
     @w.on_change(*[w.sensor(n) for n in limits], fields=("battery_percent", "battery_level", "battery_replace"))
     async def reported(change):

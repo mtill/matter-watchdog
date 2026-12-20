@@ -1,4 +1,4 @@
-"""matterwatch: a small daemon that watches Matter devices through matterjs-server and runs your Python rules.
+"""matter_watchdog: a small daemon that watches Matter devices through matterjs-server and runs your Python rules.
 
 What a rule author needs: `w` (rules.Rules), the settings validators, and `Schedule` / `ScheduleRunner`."""
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 
 
 class State:

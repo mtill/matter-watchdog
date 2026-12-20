@@ -11,7 +11,7 @@ sounds in this window; a waiting alarm sounds when it ends), `extra` (open longe
 match). Closing cancels a sensor's alarms; open + close within CANCEL_WINDOW s cancels *all* ("I'm just airing").
 """
 
-from matterwatch import SetupError, anything, positive
+from matter_watchdog import SetupError, anything, positive
 
 OPTIONS = {"timeout": positive, "payload": str, "max_sends": positive, "repeat_seconds": positive, "quiet": anything, "extra": anything}
 CANCEL_WINDOW = 2

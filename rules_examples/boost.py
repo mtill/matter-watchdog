@@ -7,7 +7,7 @@ while it runs. The boost is an override of priority 30 with a duration: an open 
 time is up the schedule's value returns - even across a restart of the daemon.
 """
 
-from matterwatch import SetupError, ids, number, positive
+from matter_watchdog import SetupError, ids, number, positive
 
 SCHEMA = {"remote": int, "channel": int, "thermostats": ids, "setpoint": number, "hours": positive, "step": positive}
 PRIORITY = 30

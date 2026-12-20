@@ -13,8 +13,8 @@ An entry has `on`, and for lights `brightness` (1-100), `kelvin` or `rgb` ([r, g
 device over meanwhile (an open window for a plug) wins, and the schedule's value returns afterwards.
 """
 
-from matterwatch import Schedule, ScheduleRunner, SetupError, anything, flag
-from matterwatch.config import check_keys
+from matter_watchdog import Schedule, ScheduleRunner, SetupError, anything, flag
+from matter_watchdog.config import check_keys
 
 OPTIONS = {"schedule": anything, "catch_up": flag}
 

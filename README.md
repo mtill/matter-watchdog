@@ -1,16 +1,16 @@
-# matterwatch
+# matter_watchdog
 
 A small daemon that connects to matterjs-server, tracks your Matter devices and runs **your Python rules** on every event.
 The JSON config says what *exists*; what should *happen* is Python (`rules/`). Python 3.11+, one dependency (`websockets`).
 
     pip install -e ".[dev]"
-    matterwatch -c config.json check        # load the rules, list what they registered
-    matterwatch -c config.json              # run the daemon (SIGHUP reloads rules + settings)
-    matterwatch -c config.json status       # what the running daemon is doing
-    matterwatch -c config.json history -n 50 --node 21 --since 6h
-    matterwatch -c config.json mode away    # edit rules.settings.modes.current and reload the daemon
-    matterwatch -c config.json thermostat set 21 20.5 | light on 40 | light set 40 --brightness 40 --kelvin 2700 | plug toggle 50
-    matterwatch -c config.json monitor --duration 60 [--raw]    # remote button events
+    matter_watchdog -c config.json check        # load the rules, list what they registered
+    matter_watchdog -c config.json              # run the daemon (SIGHUP reloads rules + settings)
+    matter_watchdog -c config.json status       # what the running daemon is doing
+    matter_watchdog -c config.json history -n 50 --node 21 --since 6h
+    matter_watchdog -c config.json mode away    # edit rules.settings.modes.current and reload the daemon
+    matter_watchdog -c config.json thermostat set 21 20.5 | light on 40 | light set 40 --brightness 40 --kelvin 2700 | plug toggle 50
+    matter_watchdog -c config.json monitor --duration 60 [--raw]    # remote button events
 
 ## Architecture (each layer only knows the ones above it)
 
@@ -46,4 +46,4 @@ Handlers may take no parameter. Helpers: `w.task/cancel/is_running`, `w.after(se
 Do work in handlers, not in `setup` (`w.task` starts tasks immediately).
 
 Rule options live in `rules.settings.<rule>` as `default` + `devices.<node>` (dicts merge, `null` switches off); a rule declares a
-schema (`matterwatch.settings`) and typos are errors with a hint. The rules in `rules/` are the ports of the original ones.
+schema (`matter_watchdog.settings`) and typos are errors with a hint. The rules in `rules/` are the ports of the original ones.

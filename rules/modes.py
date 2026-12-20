@@ -1,6 +1,6 @@
 """Home / away / vacation / ...: one mode at a time, each a bundle of effects (`rules.settings.modes`).
 
-    "modes": { "current": "home",                                       # see `matterwatch mode`
+    "modes": { "current": "home",                                       # see `matter_watchdog mode`
                "auto": [ {"mode": "vacation", "from": "2026-12-27", "to": "2027-01-03"} ],   # wins over "current"
                "modes": { "home": {},
                           "away":     { "heating": 12, "off": [55, 57], "alert_on_open": [84, 69] },
@@ -16,7 +16,7 @@ ends, every device returns to what it would be without it. Applied on connect, w
 
 from datetime import datetime, timedelta
 
-from matterwatch import SetupError, anything, flag, ids, obj
+from matter_watchdog import SetupError, anything, flag, ids, obj
 
 SOURCE, PRIORITY, TICK = "mode", 10, 30
 MODE = obj({"heating": anything, "off": ids, "alert_on_open": ids, "enforce": flag})
@@ -115,6 +115,6 @@ def setup(w):
         async def opened(change):
             name = active()
             if not change.snapshot and change.node_id in modes[name].get("alert_on_open", []):
-                text = f"matterwatch: {w.names[change.node_id]} (node {change.node_id}) was opened - mode {name}."
+                text = f"matter_watchdog: {w.names[change.node_id]} (node {change.node_id}) was opened - mode {name}."
                 w.log.warning("ALERT: %s", text)
                 await w.notify(text, key=f"mode-open:{change.node_id}")

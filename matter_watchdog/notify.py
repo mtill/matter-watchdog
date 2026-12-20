@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 from .errors import NotifyError
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 
 
 class Channel(Protocol):
@@ -102,7 +102,7 @@ def channels_from(alerts: dict[str, Any]) -> list[Channel]:
     if script := alerts.get("script"):
         found.append(Script(script, alerts.get("script_timeout_seconds", 60)))
     if (ntfy := alerts.get("ntfy")) is not None:
-        headers = {"Title": "matterwatch", **({"Priority": ntfy["priority"]} if "priority" in ntfy else {})}
+        headers = {"Title": "matter_watchdog", **({"Priority": ntfy["priority"]} if "priority" in ntfy else {})}
         if token := _secret(ntfy, "token"):
             headers["Authorization"] = f"Bearer {token}"
         found.append(Http("ntfy", f"{ntfy.get('url', 'https://ntfy.sh').rstrip('/')}/{ntfy['topic']}", str.encode, headers))

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from .devices import Device
     from .hub import Hub
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 
 
 @dataclass(frozen=True, slots=True)

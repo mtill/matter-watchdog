@@ -8,7 +8,7 @@ from typing import Any
 
 from .errors import MatterError
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 
 
 def log_failure(label: str, error: BaseException) -> None:

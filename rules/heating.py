@@ -14,7 +14,7 @@ and then the schedule's value returns. Without it a manual value stays until the
 The schedule is the arbiter's base value, an open window an enforced override.
 """
 
-from matterwatch import Schedule, ScheduleRunner, anything, flag, ids, number, obj, positive
+from matter_watchdog import Schedule, ScheduleRunner, anything, flag, ids, number, obj, positive
 
 WINDOW = obj({"sensors": ids, "delay": positive, "setpoint": lambda v: v if v == "min" else number(v), "restore_setpoint": flag},
              required=("sensors",))

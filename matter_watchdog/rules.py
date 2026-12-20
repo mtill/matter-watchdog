@@ -51,7 +51,7 @@ class Rules:
 
     def __init__(self, hub: Hub, name: str, settings: Mapping[str, Any]) -> None:
         self.hub, self.name = hub, name
-        self.log = logging.getLogger(f"matterwatch.{name}")
+        self.log = logging.getLogger(f"matter_watchdog.{name}")
         self.settings: Mapping[str, Any] = MappingProxyType(dict(settings))
         self.names = hub.cfg.names
         self.state: Section = hub.state.section(f"rules:{name}")  # persistent: JSON values, survives restarts
@@ -187,7 +187,7 @@ class Rules:
         """`handler(gesture)`: `.kind` single / double / triple / long / release / scroll (`.notches` > 0 up, < 0 down).
 
         BILRESA scroll wheel `channel=1` (endpoints 3c-2 up, 3c-1 down, 3c press), plain button `button=1`, or give
-        `press=`, `up=`, `down=` endpoints (swap up and down if scrolling goes the wrong way; `matterwatch monitor`
+        `press=`, `up=`, `down=` endpoints (swap up and down if scrolling goes the wrong way; `matter_watchdog monitor`
         shows the real endpoints)."""
         if channel is not None:
             up, down, press = up or 3 * channel - 2, down or 3 * channel - 1, press or 3 * channel
@@ -360,7 +360,7 @@ class Rules:
         self.hub.history.record(event, rule=self.name, **data)
 
     def report(self, fn: Callable[[], Mapping[str, Any]]) -> None:
-        """Add a section to `matterwatch status`."""
+        """Add a section to `matter_watchdog status`."""
         self._reports.append(fn)
 
     # -- lifecycle (used by RuleSet) ---------------------------------------------------------------------
@@ -415,7 +415,7 @@ class RuleSet:
         for path in self.files(cfg):
             w = Rules(self.hub, path.stem, cfg.settings)
             try:
-                spec = importlib.util.spec_from_file_location(f"matterwatch_rules.{path.stem}", path)
+                spec = importlib.util.spec_from_file_location(f"matter_watchdog_rules.{path.stem}", path)
                 assert spec and spec.loader
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)

@@ -12,8 +12,8 @@ stale: an online thermostat stops reporting its temperature. no_rise: it asked f
 stays open for `after_minutes` during the heating season. Each check is optional: leave it out and it is off.
 """
 
-from matterwatch import anything, ids, obj, positive
-from matterwatch.devices import THERMOSTAT
+from matter_watchdog import anything, ids, obj, positive
+from matter_watchdog.devices import THERMOSTAT
 
 OPTIONS = {
     "stale_minutes": positive, "repeat_hours": positive,

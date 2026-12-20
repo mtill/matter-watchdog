@@ -62,19 +62,19 @@ class Config:
 
     @property
     def state_file(self) -> Path:
-        return self.data_dir / "matterwatch_state.json"
+        return self.data_dir / "matter_watchdog_state.json"
 
     @property
     def history_file(self) -> Path:
-        return self.data_dir / "matterwatch_history.jsonl"
+        return self.data_dir / "matter_watchdog_history.jsonl"
 
     @property
     def status_file(self) -> Path:
-        return self.data_dir / "matterwatch_status.json"
+        return self.data_dir / "matter_watchdog_status.json"
 
     @property
     def pid_file(self) -> Path:
-        return self.data_dir / "matterwatch.pid"
+        return self.data_dir / "matter_watchdog.pid"
 
 
 def load_config(path: str | Path) -> Config:

@@ -160,7 +160,7 @@ def cmd_mode(cfg: Config, a: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="matterwatch", description=__doc__)
+    p = argparse.ArgumentParser(prog="matter_watchdog", description=__doc__)
     p.add_argument("-c", "--config", default="config.json")
     p.add_argument("--log-level", default="INFO")
     sub = p.add_subparsers(dest="cmd")

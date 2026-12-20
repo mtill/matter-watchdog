@@ -21,7 +21,7 @@ import websockets
 
 from .errors import LinkError
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 
 SWITCH_CLUSTER = 0x003B
 _PATH = re.compile(r"^(\d+)/(\d+)/(\d+)$")

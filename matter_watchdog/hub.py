@@ -19,7 +19,7 @@ from .persist import History, State
 from .tasks import Tasks
 from .wire import Attr, Avail, Button, Event, Link
 
-log = logging.getLogger("matterwatch")
+log = logging.getLogger("matter_watchdog")
 
 
 @dataclass(slots=True)

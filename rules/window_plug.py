@@ -8,7 +8,7 @@
 or another rule that also switches it does not fight this one.
 """
 
-from matterwatch import flag, ids, positive
+from matter_watchdog import flag, ids, positive
 
 OPTIONS = {"sensors": ids, "delay": positive, "settle": positive, "restore_state": flag}
 
