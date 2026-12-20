@@ -1,0 +1,25 @@
+[project]
+name = "matterwatch"
+version = "0.1.0"
+description = "A small daemon that watches Matter devices through matterjs-server and runs your Python rules."
+requires-python = ">=3.11"
+dependencies = ["websockets>=13"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff"]
+
+[project.scripts]
+matterwatch = "matterwatch.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["matterwatch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110

@@ -1,74 +1,51 @@
-"""Thermostats: a time schedule and "window open -> lower it to the minimum", per device with a default.
+"""Thermostats: a time schedule, and "window open -> lower to the minimum". All options are config
+(`rules.settings.heating`: a `default` every thermostat inherits, `devices.<node>` on top):
 
-Everything is configuration (`rules.settings.heating` in the JSON), nothing is edited here:
+    "heating": { "default": { "schedule": [ {"at": "20:00", "setpoint": 5.5}, {"at": "06:00", "setpoint": 18, "weekdays": ["mon"]} ],
+                              "catch_up": false,
+                              "window": { "sensors": [13, 14], "delay": 20, "restore_setpoint": false } },
+                 "devices": { "22": { "window": null } } }
 
-    "heating": {
-      "default": {                                       # every thermostat in the inventory gets this ...
-        "schedule": [ { "at": "20:00", "setpoint": 5.5 },
-                      { "at": "06:00", "setpoint": 18, "weekdays": ["mon", "tue", "wed", "thu", "fri"] } ],
-        "catch_up": false,
-        "window":   { "sensors": [13, 14], "delay": 20, "restore_setpoint": false }
-      },
-      "devices": {                                       # ... unless overridden (dicts merge, lists replace)
-        "21": { "window": { "sensors": [12, 14] } },
-        "22": { "schedule": [ { "at": "22:00", "setpoint": 16 } ], "window": null },
-        "23": { "enabled": false }
-      }
-    }
-
-`schedule` entries: `at`, `setpoint`, optional `weekdays`. `catch_up` (default true): an entry missed while the
-daemon was down is applied when it is back; false: only entries that start while it runs.
-`window`: after `delay` seconds (20) open the thermostat goes to its minimum (or to `setpoint`, a number). `restore_setpoint` (default true):
-when it closes, put back the schedule's current value; false: the lowered value stays until the next entry.
-A value set by hand stays until the next schedule entry.
-
-The schedule is the thermostat's *base* value, an open window an enforced *override* (see the README on arbiters).
+`catch_up` (default true): an entry missed while the daemon was down is applied when it is back.
+`window`: open for `delay` s -> the thermostat goes to `setpoint` ("min" by default). `restore_setpoint` (default true):
+when it closes, the schedule's current value returns; false: the lowered value stays until the next entry.
+`manual_hold` (hours): a change made by hand (at the dial, in the app) holds for that long - an override of priority 20 -
+and then the schedule's value returns. Without it a manual value stays until the next schedule entry.
+The schedule is the arbiter's base value, an open window an enforced override.
 """
 
-from matter_watchdog.rules import Schedule, ScheduleRunner, node_ids, positive
+from matterwatch import Schedule, ScheduleRunner, anything, flag, ids, number, obj, positive
 
-OPTIONS = ("schedule", "window", "catch_up")
+WINDOW = obj({"sensors": ids, "delay": positive, "setpoint": lambda v: v if v == "min" else number(v), "restore_setpoint": flag},
+             required=("sensors",))
+OPTIONS = {"schedule": anything, "catch_up": flag, "window": WINDOW, "manual_hold": positive}
 
 
 def setup(w):
     runner = ScheduleRunner(w)
-    for node_id, cfg in w.device_settings("heating", OPTIONS, kind="thermostat"):
-        where = f"heating[{node_id}]"
-        heater = w.thermostat(node_id)
+    for node, cfg in w.device_settings("heating", OPTIONS, kind="thermostat"):
+        heater = w.thermostat(node)
         arbiter = w.arbiter(heater)
         if window := cfg.get("window"):
-            _window(w, heater, arbiter, window, f"{where}.window")
-        schedule = Schedule.parse(cfg.get("schedule"), value_key="setpoint", convert=float, where=f"{where}.schedule")
-        runner.add(heater, arbiter, schedule, catch_up=bool(cfg.get("catch_up", True)), label=lambda v: f"{v:g} degC")
+            target = window.get("setpoint", "min")
+            value = (lambda h=heater: h.minimum) if target == "min" else float(target)
+            restore = window.get("restore_setpoint", True)
 
+            def start(a=arbiter, value=value, restore=restore):
+                a.override("window", value, priority=50, enforce=True)
+                if not restore:  # the lowered value becomes the base: it stays after the window closes
+                    a.set_base(value() if callable(value) else value)
 
-def _window(w, heater, arbiter, window, where):
-    unknown = set(window) - {"sensors", "delay", "setpoint", "restore_setpoint"}
-    if unknown:
-        raise ValueError(f"{where}: unknown option {sorted(unknown)[0]!r} (allowed: sensors, delay, setpoint, restore_setpoint).")
-    sensors = node_ids(window.get("sensors"), f"{where}.sensors")
-    restore = window.get("restore_setpoint", True)
-    if not isinstance(restore, bool):
-        raise ValueError(f"{where}.restore_setpoint: true or false, got {restore!r}.")
+            w.guard(f"window-{node}", window["sensors"], delay=window.get("delay", 20),
+                    on_start=start, on_stop=lambda a=arbiter: a.release("window"))
+        if hours := cfg.get("manual_hold"):
+            @w.on_change(heater, fields=("setpoint",), source="external")
+            def manual(change, a=arbiter, seconds=hours * 3600):
+                if not change.snapshot and change.old is not None:  # not a first report. snapshot=False: afterwards the *schedule's* value returns, not this one
+                    a.override("manual", change.new, priority=20, duration=seconds, snapshot=False)
 
-    target = window.get("setpoint", "min")
-    if target == "min":
-        value = lambda: heater.minimum  # noqa: E731
-    else:
         try:
-            value = float(target)
-        except (TypeError, ValueError):
-            raise ValueError(f'{where}.setpoint: "min" or a temperature, got {target!r}.') from None
-
-    def start():
-        arbiter.override("window", value, priority=50, enforce=True)
-        if not restore:  # the lowered value becomes the base: it stays after the window closes
-            arbiter.set_base(value() if callable(value) else value)
-
-    w.guard(
-        f"window-{heater.node_id}",
-        sensors,
-        delay=positive(window.get("delay", 20), f"{where}.delay"),
-        on_start=start,
-        on_stop=lambda: arbiter.release("window"),
-    )
+            schedule = Schedule.parse(cfg.get("schedule"), "setpoint", convert=float)
+        except ValueError as e:
+            raise ValueError(f"heating[{node}].schedule{e}") from None
+        runner.add(heater, arbiter, schedule, catch_up=cfg.get("catch_up", True), label=lambda v: f"{v:g} degC")
