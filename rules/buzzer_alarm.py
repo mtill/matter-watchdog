@@ -82,7 +82,8 @@ def setup(w):
 
     @w.on_open(*sensors)
     def opened(event):
-        opened_at[event.node_id] = w.now()
+        if not event.snapshot:  # a state re-sync (reload) is not somebody opening it
+            opened_at[event.node_id] = w.now()
         cfg = sensors[event.node_id]
         if cfg.get("timeout") is not None:
             w.task(("alarm", event.node_id), open_too_long(event.node_id, cfg["timeout"]))

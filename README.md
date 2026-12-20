@@ -105,7 +105,7 @@ one replaces the old - the idiom for "do X after a delay unless Y happens"); `aw
 device, timeout); `w.TRANSIENT` for your own `except`; `w.state` (persistent dict for this rule file: JSON values,
 saved in `state_file`, survives restarts - the window rule keeps the pre-window setpoint there);
 `await w.notify(text)` (the `alerts.script` mail program), `await w.buzz("PAYLOAD")` (the TCP buzzer);
-`w.settings` (the `rules.settings` object), `w.names` (node id -> name from the inventory), `w.log`, `w.now()` (local time), `w.between("22:00", "07:00")` (is it within this daily window?), `await w.wait(event, seconds)`.
+`w.settings` (the `rules.settings` object), `w.names` (node id -> name from the inventory), `w.log`, `w.now()` (local time), `w.between("22:00", "07:00")` (is it within this daily window?), `w.connected` (is the link to matterjs-server up right now?), `await w.wait(event, seconds)`.
 
 Notes: state trackers see an event before the rules do, so a rule reads up-to-date state. `on_startup`
 cannot send device commands (not connected yet) - use `on_connection` or a timer. Commands raise `ThermostatError` /

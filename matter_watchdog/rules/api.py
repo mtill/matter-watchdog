@@ -67,6 +67,11 @@ class Rules:
             waiter.cancel()
         return event.is_set()
 
+    @property
+    def connected(self) -> bool | None:
+        """Is the link to matterjs-server up right now? (None: no connection has been tried yet.)"""
+        return self._e.connected
+
     def between(self, start: str, end: str) -> bool:
         """True if the local time is within the daily window [start, end) - it may cross midnight
         (`w.between("22:00", "07:00")`)."""

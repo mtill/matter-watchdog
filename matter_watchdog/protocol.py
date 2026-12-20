@@ -29,9 +29,15 @@ COLOR_CONTROL_CLUSTER = 0x0300
 SWITCH_CLUSTER = 0x003B  # buttons / remotes ("Generic Switch")
 ELECTRICAL_POWER_CLUSTER = 0x0090  # plugs: voltage, current, power
 ELECTRICAL_ENERGY_CLUSTER = 0x0091  # plugs: cumulative energy
+POWER_SOURCE_CLUSTER = 0x002F  # battery devices: 0x0C percent remaining (x2), 0x0E charge level, 0x0F replace
 LIGHT_CLUSTERS = frozenset({ONOFF_CLUSTER, LEVEL_CONTROL_CLUSTER, COLOR_CONTROL_CLUSTER})
 # attributes of these clusters become AttributeUpdates (everything else is ignored)
-DEVICE_CLUSTERS = LIGHT_CLUSTERS | {THERMOSTAT_CLUSTER, ELECTRICAL_POWER_CLUSTER, ELECTRICAL_ENERGY_CLUSTER}
+DEVICE_CLUSTERS = LIGHT_CLUSTERS | {
+    THERMOSTAT_CLUSTER,
+    ELECTRICAL_POWER_CLUSTER,
+    ELECTRICAL_ENERGY_CLUSTER,
+    POWER_SOURCE_CLUSTER,
+}
 
 # Switch cluster event ids
 SWITCH_LATCHED = 0
