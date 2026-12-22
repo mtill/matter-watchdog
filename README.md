@@ -1,98 +1,57 @@
-# matter-watchdog
+# matter_watchdog
 
-This listener connects to the Matter websocket server and watches the configured
-sensor nodes. When a node reports an open state, it starts a timer. If the
-sensor remains open for the configured duration, the listener sends the
-configured TCP payload to the configured host and port. The TCP payload is sent
-immediately and then every minute, up to the configured maximum number of
-sends. A closed-state update cancels any remaining sends.
+A small daemon that connects to matterjs-server, tracks your Matter devices and runs **your Python rules** on every event.
+The JSON config says what *exists*; what should *happen* is Python (`rules/`). Python 3.11+, one dependency (`websockets`).
 
-Opening and closing the same sensor within the configured alarm-cancel window
-cancels all currently active alarms.
+    pip install -e ".[dev]"
+    matter_watchdog -c config.json check        # load the rules, list what they registered
+    matter_watchdog -c config.json              # run the daemon (SIGHUP reloads rules + settings)
+    matter_watchdog -c config.json status       # what the running daemon is doing
+    matter_watchdog -c config.json history -n 50 --node 21 --since 6h
+    matter_watchdog -c config.json mode away    # edit rules.settings.modes.current and reload the daemon
+    matter_watchdog -c config.json thermostat set 21 20.5 | light on 40 | light set 40 --brightness 40 --kelvin 2700 | plug toggle 50
+    matter_watchdog -c config.json monitor --duration 60 [--raw]    # remote button events
 
-## Configuration
+## Bluetooth hygrometers (TP357)
 
-Edit `config.json` alongside `matter-watchdog.py`:
+`hygrometers` in the config lists them (`node_id`: any unused number; `name` also names the CSV folder). Needs `bleak`
+(`pip install bleak`) and a user allowed to use Bluetooth. `rules/climate.py` writes the CSV files to
+`hygrometer_data` and reports out-of-range values. With `"dashboard": {"port": 6141}` the daemon serves the charts on
+all interfaces, without a login (`"host": "127.0.0.1"` limits it to this computer).
 
-```json
-{
-  "websocket_url": "ws://127.0.0.1:5580/ws",
-  "default_payload": "3,1000,1000",
-  "default_max_tcp_sends": 360,
-  "default_tcp_repeat_interval_seconds": 60,
-  "alarm_cancel_window_seconds": 2,
-  "buzzer_host": "10.139.139.74",
-  "buzzer_port": 65432,
-  "nodes": {
-    "4": {
-      "alert_timeout_seconds": 45,
-      "payload": "3,200,500",
-      "max_tcp_sends": 10,
-      "tcp_repeat_interval_seconds": 30,
-      "no_alarm_between": ["21:00", "05:30"]
-    },
-    "9": {
-      "payload": "1,1000,0"
-    }
-  }
-}
-```
+## Architecture (each layer only knows the ones above it)
 
-`default_payload` is the fallback payload for every node. Each node entry may
-optionally override `payload`, `alert_timeout_seconds`, `max_tcp_sends`, and
-`tcp_repeat_interval_seconds`. Nodes that omit a key inherit the default
-values. Each payload is sent as ASCII followed by a newline, which terminates
-the receiver's line-based command.
-`default_tcp_repeat_interval_seconds` controls the default delay between
-repeated TCP sends. A node may override it with `tcp_repeat_interval_seconds`.
-`alarm_cancel_window_seconds` controls the maximum open-to-close interval that
-cancels all active alarms. These settings are optional and default to 60 and
-2 seconds, respectively.
-Each node may also set `no_alarm_between` to a pair of local times in `HH:MM`
-format. This quiet period may cross midnight; alarms for that node wait until
-the period ends, and are canceled normally if the sensor closes while waiting.
-Nodes without `no_alarm_between` have no quiet period.
+    wire.py        websocket: frames -> Attr / Avail / Button events, request/response, reconnect
+    devices.py     declarative fields + commands: Sensor, Thermostat, Light, Plug, Remote (+ Change, Ledger)
+    hub.py         device registry, event routing (state first, then subscribers), shared services
+    ble.py       Bluetooth hygrometers -> the same Attr / Avail events    dashboard.py  their charts
+    arbiter.py     base value + prioritised overrides per device      guard.py     debounced "open for N s"
+    schedule.py    weekly schedule + runner                           notify.py    mail script / ntfy / Telegram / buzzer
+    rules.py       `w`, the API of a rule file, and the loader/reload
+    app.py cli.py  daemon lifecycle / command line                    config.py settings.py persist.py   plumbing
 
-The listener handles boolean state updates for the configured node IDs. It
-assumes `false` means open and `true` means closed. Verify this mapping against
-the events from your Matter server before relying on alerts.
+A device is a table `field -> (cluster, attribute, converter)`; state tracking, change events, history and the CLI come
+from that one table. Rule files only *register* in `setup(w)`, so a reload loads everything first and swaps only if it worked.
 
-## Run manually
+## Rules
 
-The listener requires Python 3 and the `websockets` package:
+    def setup(w):
+        window, heater = w.sensor(12), w.thermostat(21)
 
-```bash
-python3 -m pip install websockets
-python3 matter-watchdog.py
-```
+        @w.on_open(window)
+        async def opened(change):
+            await w.sleep(20)
+            if window.is_open:
+                await heater.set_setpoint(heater.minimum)
 
-## Run as a user systemd service
+Events: `on_change(*devices, fields=, source=, to=, when=)` (`change.old/new/field/source/snapshot`; `when=lambda c: c.new > 50`), `on_open`, `on_close`,
+`on_gesture(remote, channel= | button=)`, `on_attribute`, `on_availability`, `on_connection`, `every(s)`,
+`daily_at("07:00", weekdays=)`, `on_startup`, `on_shutdown`. Devices: `w.sensor/thermostat/light/plug/remote(node)`; fields read
+as attributes (`heater.temperature`, `.setpoint`, `.demand`, `light.brightness`, `plug.power_w`, `sensor.battery_percent`).
+Handlers may take no parameter. Helpers: `w.task/cancel/is_running`, `w.after(seconds, fn, key=)` (debounce), `w.lock(key)`,
+`w.devices(kind)`, `w.section(rule, schema, required=)`, `w.sleep`, `w.wait`, `w.retry`, `w.state` (persistent), `w.notify`, `w.buzz`, `w.now`,
+`w.between`, `w.settings`, `w.device_settings`, `w.arbiter`, `w.guard`, `w.record`, `w.report`.
+Do work in handlers, not in `setup` (`w.task` starts tasks immediately).
 
-The repository includes `matter-watchdog.service`, configured for this
-checkout at `/home/beck/smarthome`. Install and enable it for the current user:
-
-```bash
-mkdir -p ~/.config/systemd/user
-ln -s /home/beck/smarthome/matter-watchdog.service \
-  ~/.config/systemd/user/matter-watchdog.service
-systemctl --user daemon-reload
-systemctl --user enable --now matter-watchdog.service
-```
-
-The service restarts after exit or failure, with a five-second delay. Useful
-commands:
-
-```bash
-systemctl --user status matter-watchdog.service
-systemctl --user restart matter-watchdog.service
-systemctl --user stop matter-watchdog.service
-journalctl --user -u matter-watchdog.service -f
-```
-
-For the user service to continue running after logout and start at boot without
-a user login, enable lingering for the account (administrator privileges may
-be required):
-
-```bash
-sudo loginctl enable-linger "$USER"
-```
+Rule options live in `rules.settings.<rule>` as `default` + `devices.<node>` (dicts merge, `null` switches off); a rule declares a
+schema (`matter_watchdog.settings`) and typos are errors with a hint. The rules in `rules/` are the ports of the original ones.

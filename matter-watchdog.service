@@ -1,14 +1,26 @@
+# Install: in /home/user/matter-watchdog
+#   python3 -m venv .venv && .venv/bin/pip install -e .
+#   sudo cp matter-watchdog.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now matter-watchdog
+# The dashboard is part of the daemon: http://<this machine>:6141/
 [Unit]
-Description=matter-watchdog
-StartLimitIntervalSec=0
+Description=Matter watchdog (window alarms, thermostat control, hygrometers)
+After=network-online.target bluetooth.target
+Wants=network-online.target bluetooth.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/matter-watchdog
-ExecStart=/usr/bin/python3 %h/matter-watchdog/matter-watchdog.py
+User=user
+# access to BlueZ for the hygrometers (remove if your system has no "bluetooth" group: getent group bluetooth)
+SupplementaryGroups=bluetooth
+WorkingDirectory=/home/user/matter-watchdog
+ExecStart=/home/user/matter-watchdog/.venv/bin/python -m matter_watchdog --config /home/user/matter-watchdog/config.json
+ExecReload=/bin/kill -HUP $MAINPID
+# Restart on any exit - a watchdog that is down protects nothing.
 Restart=always
-RestartSec=30
-Environment=PYTHONUNBUFFERED=1
+RestartSec=5
+# The daemon handles SIGTERM and shuts down cleanly.
+TimeoutStopSec=15
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
