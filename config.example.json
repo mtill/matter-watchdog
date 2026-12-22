@@ -1,0 +1,99 @@
+{
+  "server": { "url": "ws://127.0.0.1:5580/ws" },
+
+  "buzzer": { "host": "10.139.139.74", "port": 65432 },
+
+  "alerts": {
+    "script": ["/etc/sendmail.py", "-s", "[matter-watchdog] alert", "-c"],
+    "script_timeout_seconds": 60
+  },
+
+  "sensors": [
+    { "node_id": 67, "name": "Küche Sensor" },
+    { "node_id": 68, "name": "Bad unten Sensor" },
+    { "node_id": 69, "name": "Wohnzimmer große Tür Sensor" },
+    { "node_id": 70, "name": "Bad oben Sensor" },
+    { "node_id": 83, "name": "Kinderzimmer Sensor" },
+    { "node_id": 84, "name": "Haustür Sensor" },
+    { "node_id": 40, "name": "Kühltruhe" },
+    { "node_id": 37, "name": "Kühlschrank" },
+    { "node_id": 36, "name": "Kellergitter" },
+    { "node_id": 35, "name": "Gitter oben" }
+  ],
+
+  "thermostats": [
+    { "node_id": 47, "name": "Thermostat Bad unten" },
+    { "node_id": 48, "name": "Thermostat Wohnzimmer" },
+    { "node_id": 54, "name": "Thermostat Kinderzimmer" },
+    { "node_id": 50, "name": "Thermostat Bad oben" }
+  ],
+
+  "lights": [ { "node_id": 57, "name": "Esstisch Leuchte" } ],
+
+  "plugs": [ { "node_id": 55, "name": "Badezimmer Steckdose" } ],
+
+  "remotes": [ { "node_id": 66, "name": "Fernbedienung Wohnzimmer" } ],
+
+  "hygrometers": [
+    { "node_id": 901, "name": "Badezimmer",   "address": "EE:E2:5E:1A:E5:22", "color": "#2563eb" },
+    { "node_id": 902, "name": "Wohnzimmer",   "address": "E4:53:44:82:F6:AB", "color": "#16a34a" },
+    { "node_id": 903, "name": "Schlafzimmer", "address": "E3:59:67:A4:F6:88", "color": "#8B008B" }
+  ],
+
+  "hygrometer_data": "hygrometer-data",
+  "dashboard": { "port": 6141 },
+
+  "rules": {
+    "dir": "rules",
+    "settings": {
+      "heating": {
+        "default": {
+          "schedule": [ { "at": "20:00", "setpoint": 5.5 } ],
+          "catch_up": false
+        }
+      },
+      "window": {
+        "default": { "delay": 20, "restore": false },
+        "devices": {
+          "47": { "sensors": [68, 84] },
+          "48": { "sensors": [69, 67, 84] },
+          "54": { "sensors": [83] },
+          "50": { "sensors": [70] },
+          "55": { "sensors": [70] }
+        }
+      },
+      "buzzer_alarm": {
+        "default": {
+          "alarms": [ { "after": 600, "months": [11, 12, 1, 2, 3] },
+                      { "after": 300, "hours": ["21:00", "06:00"] } ],
+          "payload": "3,1000,1000", "max_sends": 540, "repeat_seconds": 20
+        },
+        "devices": {
+          "40": { "alarms": [ { "after": 45 } ] },
+          "37": { "alarms": [ { "after": 45 } ] },
+          "36": { "alarms": [ { "after": 5 } ], "payload": "3,100,100", "quiet": ["20:00", "06:30"] },
+          "35": { "alarms": [ { "after": 5 } ], "payload": "2,100,100", "quiet": ["20:00", "06:30"] },
+          "69": { "alarms": [] },
+          "83": { "alarms": [] }
+        }
+      },
+      "battery_alerts": {
+        "default": { "warn_percent": 20, "critical_percent": 10, "remind_days": 7 }
+      },
+      "climate": {
+        "default": { "temperature_c": [18, 35], "humidity_percent": [40, 60], "notify": false }
+      },
+      "modes": {
+        "current": "home",
+        "auto": [],
+        "modes": {
+          "home": {},
+          "away": { "heating": 12, "off": [55, 57], "alert_on_open": [84, 69] },
+          "vacation": { "heating": "min", "enforce": true, "off": [55, 57],
+                        "alert_on_open": [84, 69, 67, 68, 70, 83] }
+        }
+      }
+    }
+  }
+}
+
