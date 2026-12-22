@@ -9,8 +9,8 @@ from typing import Any
 
 from .errors import SetupError
 
-KINDS = {"sensors": "sensor", "thermostats": "thermostat", "lights": "light", "plugs": "plug", "remotes": "remote"}
-TOP = ("server", "buzzer", "alerts", *KINDS, "rules", "data_dir")
+KINDS = {"sensors": "sensor", "thermostats": "thermostat", "lights": "light", "plugs": "plug", "remotes": "remote", "hygrometers": "hygrometer"}
+TOP = ("server", "buzzer", "alerts", *KINDS, "rules", "data_dir", "hygrometer_data", "dashboard")
 ALERTS = ("script", "script_timeout_seconds", "ntfy", "telegram", "cooldown_seconds", "max_per_hour")
 # per kind: the sub-objects that become device options, e.g. thermostats[].setpoint {min, max, step} -> min=, max=, step=
 DEVICE_OPTIONS = {"thermostat": "setpoint", "light": "kelvin"}
@@ -52,6 +52,8 @@ class Config:
     rules_files: tuple[Path, ...]
     settings: dict[str, Any]
     data_dir: Path
+    hygrometer_data: Path
+    dashboard: dict[str, Any] | None  # {"host", "port"}; None: no dashboard
 
     @property
     def names(self) -> dict[int, str]:
@@ -103,7 +105,8 @@ def load_config(path: str | Path) -> Config:
         for i, d in enumerate(raw.get(section) or []):
             where = f"{section}[{i}]"
             sub = DEVICE_OPTIONS.get(kind)
-            check_keys(d, ("node_id", "name", "endpoint", *([sub] if sub else [])), where)
+            own = ("address", "color") if kind == "hygrometer" else ()
+            check_keys(d, ("node_id", "name", "endpoint", *own, *([sub] if sub else [])), where)
             node = d.get("node_id")
             if isinstance(node, bool) or not isinstance(node, int):
                 raise SetupError(f"{where}: node_id (an integer) is required")
@@ -113,6 +116,14 @@ def load_config(path: str | Path) -> Config:
             check_keys(options, ("min", "max", "step") if kind == "thermostat" else ("min", "max"), f"{where}.{sub}")
             if "min" in options and "max" in options and options["min"] >= options["max"]:
                 raise SetupError(f"{where}.{sub}: min must be lower than max")
+            if kind == "hygrometer":  # no Matter node: node_id is any unused number
+                if not isinstance(d.get("address"), str):
+                    raise SetupError(f'{where}: "address" (the Bluetooth address) is required')
+                if any(s.options.get("address") == d["address"] for s in devices.values()):
+                    raise SetupError(f"{where}: address {d['address']} is used twice")
+                if any(s.kind == kind and s.name == d.get("name") for s in devices.values()):
+                    raise SetupError(f"{where}: name {d.get('name')!r} is used twice (it names the CSV folder)")
+                options = {k: d[k] for k in own if k in d}
             endpoint = d.get("endpoint", None if kind in ("sensor", "remote") else 1)  # None: whichever endpoint reports
             devices[node] = Spec(kind, node, d.get("name") or f"{kind} {node}", endpoint, options)
 
@@ -120,9 +131,12 @@ def load_config(path: str | Path) -> Config:
     rules = {"dir": rules} if isinstance(rules, str) else rules or {}
     check_keys(rules, ("dir", "files", "settings"), "rules")
     data_dir = base / raw.get("data_dir", ".")
+    if (dashboard := raw.get("dashboard")) is not None:
+        check_keys(dashboard, ("host", "port"), "dashboard")
     return Config(
         path, url, buzzer, alerts, devices,
         base / rules["dir"] if "dir" in rules else None,
         tuple(base / f for f in rules.get("files", ())),
         rules.get("settings") or {}, data_dir,
+        base / raw.get("hygrometer_data", "hygrometer-data"), dashboard,
     )

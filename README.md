@@ -12,11 +12,19 @@ The JSON config says what *exists*; what should *happen* is Python (`rules/`). P
     matter_watchdog -c config.json thermostat set 21 20.5 | light on 40 | light set 40 --brightness 40 --kelvin 2700 | plug toggle 50
     matter_watchdog -c config.json monitor --duration 60 [--raw]    # remote button events
 
+## Bluetooth hygrometers (TP357)
+
+`hygrometers` in the config lists them (`node_id`: any unused number; `name` also names the CSV folder). Needs `bleak`
+(`pip install bleak`) and a user allowed to use Bluetooth. `rules/climate.py` writes the CSV files to
+`hygrometer_data` and reports out-of-range values. With `"dashboard": {"port": 6141}` the daemon serves the charts on
+all interfaces, without a login (`"host": "127.0.0.1"` limits it to this computer).
+
 ## Architecture (each layer only knows the ones above it)
 
     wire.py        websocket: frames -> Attr / Avail / Button events, request/response, reconnect
     devices.py     declarative fields + commands: Sensor, Thermostat, Light, Plug, Remote (+ Change, Ledger)
     hub.py         device registry, event routing (state first, then subscribers), shared services
+    ble.py       Bluetooth hygrometers -> the same Attr / Avail events    dashboard.py  their charts
     arbiter.py     base value + prioritised overrides per device      guard.py     debounced "open for N s"
     schedule.py    weekly schedule + runner                           notify.py    mail script / ntfy / Telegram / buzzer
     rules.py       `w`, the API of a rule file, and the loader/reload

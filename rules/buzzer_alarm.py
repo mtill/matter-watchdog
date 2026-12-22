@@ -1,19 +1,47 @@
 """Sound the TCP buzzer when a door / window / grille stays open too long (`rules.settings.buzzer_alarm`).
 
-    "buzzer_alarm": { "default": { "payload": "3,1000,1000", "max_sends": 540, "repeat_seconds": 20 },
-                      "devices": { "40": { "timeout": 45 },
-                                   "36": { "timeout": 5, "quiet": ["20:00", "06:30"] },
-                                   "67": { "extra": [ {"timeout": 600, "months": [11, 12, 1, 2, 3]},
-                                                      {"timeout": 300, "hours": ["21:00", "06:00"]} ] } } }
+    "buzzer_alarm": { "default": { "alarms": [ {"after": 600, "months": [11, 12, 1, 2, 3]},
+                                               {"after": 300, "hours": ["21:00", "06:00"]} ],
+                                   "payload": "3,1000,1000", "max_sends": 540, "repeat_seconds": 20 },
+                      "devices": { "40": { "alarms": [ {"after": 45} ] },
+                                   "36": { "alarms": [ {"after": 5} ], "quiet": ["20:00", "06:30"] },
+                                   "69": { "alarms": [] } } }
 
-`timeout` (s; none = no plain alarm), `payload`, `max_sends` / `repeat_seconds` (repeats while open), `quiet` (nothing
-sounds in this window; a waiting alarm sounds when it ends), `extra` (open longer than `timeout` while `months` / `hours`
-match). Closing cancels a sensor's alarms; open + close within CANCEL_WINDOW s cancels *all* ("I'm just airing").
+`alarms`: each sounds once the sensor has been open for `after` s, and - if given - only in these `months` / between
+these `hours` (open long enough earlier: it sounds when they begin). A sensor's own list replaces the default one;
+[] is silent. Alarms due together buzz once. `payload`, `max_sends` / `repeat_seconds` (repeats while open), `quiet`
+(nothing sounds in this window; a waiting alarm sounds when it ends). Closing cancels a sensor's alarms; open + close
+within CANCEL_WINDOW s cancels *all* ("I'm just airing").
 """
 
-from matter_watchdog import SetupError, anything, positive
+from matter_watchdog import SetupError, anything, obj, positive
+from matter_watchdog.schedule import parse_time
 
-OPTIONS = {"timeout": positive, "payload": str, "max_sends": positive, "repeat_seconds": positive, "quiet": anything, "extra": anything}
+
+def _months(v):
+    if not isinstance(v, list) or not v or not all(type(m) is int and 1 <= m <= 12 for m in v):
+        raise ValueError(f"a non-empty list of months 1-12, got {v!r}")
+    return v
+
+
+def _hours(v):
+    if not isinstance(v, list) or len(v) != 2:
+        raise ValueError(f'["HH:MM", "HH:MM"], got {v!r}')
+    for text in v:
+        parse_time(text)
+    return v
+
+
+ALARM = obj({"after": positive, "months": _months, "hours": _hours}, required=("after",))
+
+
+def _alarms(v):
+    if not isinstance(v, list):
+        raise ValueError(f"a list of alarms, got {v!r}")
+    return [ALARM(a) for a in v]
+
+
+OPTIONS = {"alarms": _alarms, "payload": str, "max_sends": positive, "repeat_seconds": positive, "quiet": anything}
 CANCEL_WINDOW = 2
 POLL = 30  # clock checks while waiting for quiet hours / an extra alert's season or time of day
 
@@ -44,36 +72,29 @@ def setup(w):
         finally:
             sounding[node] -= 1
 
-    async def open_too_long(node, timeout):
-        await w.sleep(timeout)
-        w.log.warning("ALERT: %s has been open for %gs.", name(node), timeout)
-        await sound(node)
+    def applies(alarm):
+        return (("months" not in alarm or w.now().month in alarm["months"])
+                and ("hours" not in alarm or w.between(*alarm["hours"])))
 
-    def applies(rule):
-        return ("months" not in rule or w.now().month in rule["months"]) and ("hours" not in rule or w.between(*rule["hours"]))
-
-    async def extra_alert(node, rule):
-        await w.sleep(rule["timeout"])
-        while not applies(rule):
+    async def watch(node, alarm):
+        await w.sleep(alarm["after"])
+        while not applies(alarm):
             await w.sleep(POLL)  # open long enough, but not the season / time of day yet
-        if not sounding[node]:  # alerts due together buzz once
-            w.log.warning("EXTRA ALERT: %s is open.", name(node))
+        if not sounding[node]:  # alarms due together buzz once
+            w.log.warning("ALERT: %s is open (alarm after %gs).", name(node), alarm["after"])
             await sound(node)
 
     def cancel(node):
-        w.cancel(("alarm", node))
-        for i in range(len(sensors[node].get("extra") or [])):
-            w.cancel(("extra", node, i))
+        for i in range(len(sensors[node].get("alarms") or [])):
+            w.cancel(("alarm", node, i))
 
     @w.on_open(*[w.sensor(n) for n in sensors])
     def opened(change):
         node = change.node_id
         if not change.snapshot:  # a state re-sync (reload) is not somebody opening it
             opened_at[node] = w.now()
-        if (timeout := sensors[node].get("timeout")) is not None:
-            w.task(("alarm", node), open_too_long(node, timeout))
-        for i, rule in enumerate(sensors[node].get("extra") or []):
-            w.task(("extra", node, i), extra_alert(node, rule))
+        for i, alarm in enumerate(sensors[node].get("alarms") or []):
+            w.task(("alarm", node, i), watch(node, alarm))
 
     @w.on_close(*[w.sensor(n) for n in sensors])
     def closed(change):

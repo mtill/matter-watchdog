@@ -2,8 +2,8 @@
 edit, not a code edit. The shape is the same for every per-device rule:
 
     "heating": {
-      "default": { "schedule": [ { "at": "20:00", "setpoint": 5.5 } ], "window": { "delay": 20 } },
-      "devices": { "21": { "window": { "sensors": [14] } },     # merged over the default: dicts merge,
+      "default": { "schedule": [ { "at": "20:00", "setpoint": 5.5 } ], "catch_up": false },
+      "devices": { "21": { "manual_hold": 2 },                  # merged over the default: dicts merge,
                    "22": { "enabled": false } }                 # lists and numbers replace, null switches off
     }
 

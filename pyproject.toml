@@ -3,7 +3,7 @@ name = "matter_watchdog"
 version = "0.1.0"
 description = "A small daemon that watches Matter devices through matterjs-server and runs your Python rules."
 requires-python = ">=3.11"
-dependencies = ["websockets>=13"]
+dependencies = ["websockets>=13", "bleak>=0.22"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff"]
@@ -17,6 +17,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["matter_watchdog"]
+
+[tool.setuptools.package-data]
+matter_watchdog = ["static/*"]  # the dashboard page
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

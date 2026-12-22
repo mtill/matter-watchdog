@@ -204,6 +204,23 @@ class Sensor(Device):
         return {None: "-", True: "closed", False: "OPEN"}[self.is_closed]
 
 
+class Hygrometer(Device):
+    """A Bluetooth thermometer / hygrometer (see ble.py)."""
+
+    kind = "hygrometer"
+    FIELDS = {"temperature": F(0x0402, 0, _centi), "humidity": F(0x0405, 0, _centi)}
+    QUIET = frozenset({"temperature", "humidity"})  # recorded as CSV (rules/climate.py), too chatty for the history
+
+    def __init__(self, *args: Any, address: str = "", color: str | None = None, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self.address, self.color = address, color
+
+    def summary(self) -> str:
+        if self.temperature is None or self.humidity is None:
+            return "-"
+        return f"{self.temperature:g} C, {self.humidity:g}%"
+
+
 class Remote(Device):
     """A remote: only its button events matter (see gestures.py)."""
 
@@ -474,4 +491,4 @@ class Light(Device):
         return not too_far
 
 
-KINDS: dict[str, type[Device]] = {c.kind: c for c in (Sensor, Remote, Thermostat, Plug, Light)}
+KINDS: dict[str, type[Device]] = {c.kind: c for c in (Sensor, Remote, Thermostat, Plug, Light, Hygrometer)}

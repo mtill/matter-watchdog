@@ -11,6 +11,7 @@ import signal
 from pathlib import Path
 from typing import Any
 
+from . import ble, dashboard
 from .config import Config, load_config
 from .errors import SetupError
 from .hub import Hub
@@ -83,11 +84,24 @@ async def run(config_path: str | Path) -> int:
     cfg.pid_file.write_text(str(os.getpid()))
     tasks.start(hub.link.run(hub.on_event, hub.on_state), label="link")
     tasks.start(keep_status(hub, rules, cfg.status_file), label="status")
+    if cfg.of_kind("hygrometer"):
+        tasks.start(ble.run(hub), label="bluetooth")
+    web = None
+    if cfg.dashboard is not None:
+        colors = {s.name.replace("/", "_"): s.options["color"] for s in cfg.devices.values() if s.options.get("color")}
+        try:
+            web = dashboard.serve(cfg.hygrometer_data, colors, **cfg.dashboard)
+            log.info("Dashboard on port %d.", web.server_port)
+        except OSError as e:  # the rules matter more than the chart
+            log.error("Cannot start the dashboard: %s", e)
     log.info("matter_watchdog running (pid %d).", os.getpid())
 
     await stop.wait()
     log.info("Shutting down ...")
     await tasks.aclose()
+    if web:
+        web.shutdown()
+        web.server_close()
     await rules.shutdown()
     await hub.aclose()
     with contextlib.suppress(OSError):
