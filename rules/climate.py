@@ -1,13 +1,13 @@
 """Hygrometers: record the readings as CSV (what the dashboard shows) and report values outside their range.
 
-`rules.settings.climate` (`default` + `devices.<node>`):
+`rule_settings.climate` (`default` + `per_device.<id>`):
 
-    "climate": { "default": { "temperature_c": [18, 35], "humidity_percent": [40, 60], "notify": true },
-                 "devices": { "902": { "temperature_c": [18, 28] } } }
+    "climate": { "default": { "temperature_range_c": [18, 35], "humidity_range_percent": [40, 60], "send_alerts": true },
+                 "per_device": { "wohnzimmer_hygrometer": { "temperature_range_c": [18, 28] } } }
 
-A value is written if it moved by `temperature_delta` / `humidity_delta`, and at least every `record_seconds`, to
-`<hygrometer_data>/<name>_temperature|_humidity/YYYY-MM-DD.csv`. A message goes out when a value leaves its range
-(limits included) and when it is back; `notify: false` only logs it.
+A value is written if it moved by `record_temperature_change_c` / `record_humidity_change_percent`, and at least every
+`record_at_least_every_seconds`, to `<hygrometer_csv_folder>/<name>_temperature|_humidity/YYYY-MM-DD.csv`. A message
+goes out when a value leaves its range (limits included) and when it is back; `send_alerts: false` only logs it.
 """
 
 from matter_watchdog import flag, number, positive
@@ -19,10 +19,11 @@ def bounds(v):
     return v
 
 
-METRICS = {"temperature": "temperature_c", "humidity": "humidity_percent"}  # field -> range option
+METRICS = {"temperature": "temperature_range_c", "humidity": "humidity_range_percent"}  # field -> range option
 CLUSTERS = {0x0402: "temperature", 0x0405: "humidity"}
-OPTIONS = {"temperature_c": bounds, "humidity_percent": bounds, "notify": flag,
-           "temperature_delta": positive, "humidity_delta": positive, "record_seconds": positive}
+CHANGE = {"temperature": "record_temperature_change_c", "humidity": "record_humidity_change_percent"}
+OPTIONS = {"temperature_range_c": bounds, "humidity_range_percent": bounds, "send_alerts": flag,
+           **dict.fromkeys(CHANGE.values(), positive), "record_at_least_every_seconds": positive}
 DELTA = {"temperature": 0.5, "humidity": 1.0}
 
 
@@ -40,10 +41,10 @@ def _watch(w, node, cfg):
 
     def record(field):
         value, now = getattr(device, field), w.now()
-        delta = cfg.get(f"{field}_delta", DELTA[field])
+        delta = cfg.get(CHANGE[field], DELTA[field])
         if field in last:
             old, when = last[field]
-            if abs(old - value) < delta and (now - when).total_seconds() < cfg.get("record_seconds", 900):
+            if abs(old - value) < delta and (now - when).total_seconds() < cfg.get("record_at_least_every_seconds", 900):
                 return
         path = w.hub.cfg.hygrometer_data / f"{folder}_{field}"
         path.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,7 @@ def _watch(w, node, cfg):
         text = (f"matter_watchdog: {device.name}: {'; '.join(parts)}. Current: "
                 f"{device.temperature} degC, humidity {device.humidity:g} %")
         w.log.warning("%s", text)
-        if cfg.get("notify", True):
+        if cfg.get("send_alerts", True):
             await w.notify(text)
 
     @w.on_attribute(node)

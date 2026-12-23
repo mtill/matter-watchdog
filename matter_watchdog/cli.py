@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import app
+from . import app, jsonc
 from .config import Config, load_config
 from .devices import Device
 from .errors import MatterError, SetupError
@@ -130,23 +130,23 @@ def cmd_history(cfg: Config, a: argparse.Namespace) -> int:
 
 
 def cmd_mode(cfg: Config, a: argparse.Namespace) -> int:
-    """Switch `rules.settings.modes.current` in the config file (only that value is touched) and reload the daemon."""
+    """Switch `rule_settings.modes.active_mode` in the config file (only that value is touched) and reload the daemon."""
     text = cfg.path.read_text("utf-8")
     modes = cfg.settings.get("modes") or {}
-    names = ["home", *[m for m in modes.get("modes", {}) if m != "home"]]
+    names = ["home", *[m for m in modes.get("definitions", {}) if m != "home"]]
     if a.name is None:
-        print(f"active (config): {modes.get('current', 'home')}\navailable:       {', '.join(names)}")
+        print(f"active (config): {modes.get('active_mode', 'home')}\navailable:       {', '.join(names)}")
         return 0
     if a.name not in names:
         print(f"{a.name!r} is not defined. Available: {', '.join(names)}.", file=sys.stderr)
         return 2
-    section = re.search(r'"modes"\s*:\s*\{', text)
-    current = re.compile(r'("current"\s*:\s*)"[^"]*"').search(text, section.end()) if section else None
+    # search with the comments blanked (same positions), so a commented-out example is never edited
+    current = re.search(r'("active_mode"\s*:\s*)"[^"]*"', jsonc.blank_comments(text))
     if current is None:
-        print('rules.settings.modes has no "current" key - add  "current": "home"  there first.', file=sys.stderr)
+        print('rule_settings.modes has no "active_mode" key - add  "active_mode": "home"  there first.', file=sys.stderr)
         return 2
     new = text[:current.start()] + current.group(1) + json.dumps(a.name) + text[current.end():]
-    json.loads(new)  # refuse to write anything that is not valid JSON
+    jsonc.loads(new)  # refuse to write anything that is not valid
     tmp = cfg.path.with_name(cfg.path.name + ".tmp")
     tmp.write_text(new, "utf-8")
     os.replace(tmp, cfg.path)

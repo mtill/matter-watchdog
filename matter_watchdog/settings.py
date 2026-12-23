@@ -1,10 +1,10 @@
-"""Rule options live in the JSON config (`rules.settings.<rule>`), so changing a time or a temperature is a config
+"""Rule options live in the JSON config (`rule_settings.<rule>`), so changing a time or a temperature is a config
 edit, not a code edit. The shape is the same for every per-device rule:
 
     "heating": {
-      "default": { "schedule": [ { "at": "20:00", "setpoint": 5.5 } ], "catch_up": false },
-      "devices": { "21": { "manual_hold": 2 },                  # merged over the default: dicts merge,
-                   "22": { "enabled": false } }                 # lists and numbers replace, null switches off
+      "default": { "schedule": [ { "time": "20:00", "temperature_c": 5.5 } ] },
+      "per_device": { "bad_oben_thermostat": { "keep_manual_change_hours": 2 },  # merged over the default: dicts
+                      "wohnzimmer_thermostat": { "enabled": false } }           # merge, the rest replaces, null = off
     }
 
 A rule declares a schema (option -> validator) and gets checked, merged options back; a typo is an error with a hint.

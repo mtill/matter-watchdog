@@ -1,99 +1,189 @@
+// matter_watchdog configuration
+//
+// Comments are allowed (// and /* */). Trailing commas are NOT.
+// Check your changes:  matter_watchdog -c config.json check
+// Apply them:          changes under "rule_settings" need only a reload (SIGHUP), anything else a restart.
+//
+// Devices are declared once:
+//   "id"      : short and permanent; rules and the REST API use it
+//   "node_id" : the Matter node id
+//   "name"    : for humans (messages, logs, dashboard); change it any time
 {
-  "server": { "url": "ws://127.0.0.1:5580/ws" },
+  // ===== Connections =======================================================
 
+  "matter_server": { "url": "ws://127.0.0.1:5580/ws" },
+
+  // Network buzzer, used by the "buzzer_alarm" rule
   "buzzer": { "host": "10.139.139.74", "port": 65432 },
 
+  // How messages are sent: the message text is appended as the last argument
   "alerts": {
-    "script": ["/etc/sendmail.py", "-s", "[matter-watchdog] alert", "-c"],
-    "script_timeout_seconds": 60
+    "command": ["/etc/sendmail.py", "-s", "[matter-watchdog] alert", "-c"],
+    "command_timeout_seconds": 60
   },
 
-  "sensors": [
-    { "node_id": 67, "name": "Küche Sensor" },
-    { "node_id": 68, "name": "Bad unten Sensor" },
-    { "node_id": 69, "name": "Wohnzimmer große Tür Sensor" },
-    { "node_id": 70, "name": "Bad oben Sensor" },
-    { "node_id": 83, "name": "Kinderzimmer Sensor" },
-    { "node_id": 84, "name": "Haustür Sensor" },
-    { "node_id": 40, "name": "Kühltruhe" },
-    { "node_id": 37, "name": "Kühlschrank" },
-    { "node_id": 36, "name": "Kellergitter" },
-    { "node_id": 35, "name": "Gitter oben" }
+  // ===== Devices ===========================================================
+
+  // Door, window, lid and grille sensors (open / closed)
+  "contact_sensors": [
+    { "id": "kueche_sensor",            "node_id": 67, "name": "Küche Sensor" },
+    { "id": "bad_unten_sensor",         "node_id": 68, "name": "Bad unten Sensor" },
+    { "id": "wohnzimmer_tuer_sensor",   "node_id": 69, "name": "Wohnzimmer große Tür Sensor" },
+    { "id": "bad_oben_sensor",          "node_id": 70, "name": "Bad oben Sensor" },
+    { "id": "kinderzimmer_sensor",      "node_id": 83, "name": "Kinderzimmer Sensor" },
+    { "id": "haustuer_sensor",          "node_id": 84, "name": "Haustür Sensor" },
+    { "id": "kuehltruhe_sensor",        "node_id": 40, "name": "Kühltruhe" },
+    { "id": "kuehlschrank_sensor",      "node_id": 37, "name": "Kühlschrank" },
+    { "id": "kellergitter_sensor",      "node_id": 36, "name": "Kellergitter" },
+    { "id": "gitter_oben_sensor",       "node_id": 35, "name": "Gitter oben" }
   ],
 
   "thermostats": [
-    { "node_id": 47, "name": "Thermostat Bad unten" },
-    { "node_id": 48, "name": "Thermostat Wohnzimmer" },
-    { "node_id": 54, "name": "Thermostat Kinderzimmer" },
-    { "node_id": 50, "name": "Thermostat Bad oben" }
+    { "id": "bad_unten_thermostat",     "node_id": 47, "name": "Thermostat Bad unten" },
+    { "id": "wohnzimmer_thermostat",    "node_id": 48, "name": "Thermostat Wohnzimmer" },
+    { "id": "kinderzimmer_thermostat",  "node_id": 54, "name": "Thermostat Kinderzimmer" },
+    { "id": "bad_oben_thermostat",      "node_id": 50, "name": "Thermostat Bad oben" }
   ],
 
-  "lights": [ { "node_id": 57, "name": "Esstisch Leuchte" } ],
+  "lights":  [ { "id": "esstisch_light",           "node_id": 57, "name": "Esstisch Leuchte" } ],
+  "plugs":   [ { "id": "bad_plug",                 "node_id": 55, "name": "Badezimmer Steckdose" } ],
+  "remotes": [ { "id": "wohnzimmer_remote",        "node_id": 66, "name": "Fernbedienung Wohnzimmer" } ],
 
-  "plugs": [ { "node_id": 55, "name": "Badezimmer Steckdose" } ],
-
-  "remotes": [ { "node_id": 66, "name": "Fernbedienung Wohnzimmer" } ],
-
+  // Bluetooth thermometers (not Matter, so no node id). Numbered 901, 902, ...
+  // in this order: add new ones at the end. "color" is the dashboard line color.
   "hygrometers": [
-    { "node_id": 901, "name": "Badezimmer",   "address": "EE:E2:5E:1A:E5:22", "color": "#2563eb" },
-    { "node_id": 902, "name": "Wohnzimmer",   "address": "E4:53:44:82:F6:AB", "color": "#16a34a" },
-    { "node_id": 903, "name": "Schlafzimmer", "address": "E3:59:67:A4:F6:88", "color": "#8B008B" }
+    { "id": "bad_hygrometer",           "name": "Badezimmer",   "bluetooth_address": "EE:E2:5E:1A:E5:22", "color": "#2563eb" },
+    { "id": "wohnzimmer_hygrometer",    "name": "Wohnzimmer",   "bluetooth_address": "E4:53:44:82:F6:AB", "color": "#16a34a" },
+    { "id": "schlafzimmer_hygrometer",  "name": "Schlafzimmer", "bluetooth_address": "E3:59:67:A4:F6:88", "color": "#8B008B" }
   ],
 
-  "hygrometer_data": "hygrometer-data",
-  "dashboard": { "port": 6141 },
+  // ===== Dashboard, API and files ============================================
 
-  "rules": {
-    "dir": "rules",
-    "settings": {
-      "heating": {
-        "default": {
-          "schedule": [ { "at": "20:00", "setpoint": 5.5 } ],
-          "catch_up": false
-        }
+  "hygrometer_csv_folder": "hygrometer-data",
+  "dashboard": { "port": 6141 },   // charts at http://<this machine>:6141/
+  "rules_folder": "rules",         // the Python rule files
+
+  // REST API for the lights (see README). Remove this block to switch it off.
+  // Anyone who has the token can control the lights: keep this file private.
+  "api": {
+    "port": 6142,
+    "token": "YOUR_TOKEN_SEE_README"
+  },
+
+  // ===== What should happen ================================================
+  //
+  // One block per file in "rules_folder". Most have:
+  //   "default"    : applies to every device of that type
+  //   "per_device" : exceptions, by device id (override the default)
+
+  "rule_settings": {
+
+    // Heating schedule
+    "heating": {
+      "default": {
+        // every day at 20:00, turn down to 5.5 °C
+        "schedule": [ { "time": "20:00", "temperature_c": 5.5 } ],
+        // false: if the daemon was not running at 20:00, do not catch up later
+        "apply_missed": false
+      }
+    },
+
+    // Window or door open: thermostat goes to minimum, plug goes off.
+    // Only the devices listed under "devices" take part.
+    "window": {
+      "default": {
+        "open_for_seconds": 20,       // react after being open this long
+        "restore_when_closed": false  // stay down / off after closing
       },
-      "window": {
-        "default": { "delay": 20, "restore": false },
-        "devices": {
-          "47": { "sensors": [68, 84] },
-          "48": { "sensors": [69, 67, 84] },
-          "54": { "sensors": [83] },
-          "50": { "sensors": [70] },
-          "55": { "sensors": [70] }
-        }
+      "devices": {
+        // device to control:       if any of these sensors is open
+        "bad_unten_thermostat":    { "sensors": ["bad_unten_sensor", "haustuer_sensor"] },
+        "wohnzimmer_thermostat":   { "sensors": ["wohnzimmer_tuer_sensor", "kueche_sensor", "haustuer_sensor"] },
+        "kinderzimmer_thermostat": { "sensors": ["kinderzimmer_sensor"] },
+        "bad_oben_thermostat":     { "sensors": ["bad_oben_sensor"] },
+        "bad_plug":                { "sensors": ["bad_oben_sensor"] }
+      }
+    },
+
+    // Buzzer when something stays open too long
+    "buzzer_alarm": {
+      "default": {
+        "alarms": [
+          { "after_seconds": 600, "months": [11, 12, 1, 2, 3] },    // 10 min, November to March
+          { "after_seconds": 300, "between": ["21:00", "06:00"] }   //  5 min, at night, all year
+        ],
+        "buzzer_pattern": "3,1000,1000",  // sent to the buzzer as it is
+        "repeat_every_seconds": 20,       // while still open ...
+        "max_buzzes": 540                 // ... at most this often
       },
-      "buzzer_alarm": {
-        "default": {
-          "alarms": [ { "after": 600, "months": [11, 12, 1, 2, 3] },
-                      { "after": 300, "hours": ["21:00", "06:00"] } ],
-          "payload": "3,1000,1000", "max_sends": 540, "repeat_seconds": 20
+      // A sensor's own "alarms" list replaces the default list. [] = never.
+      "per_device": {
+        "kuehltruhe_sensor":       { "alarms": [ { "after_seconds": 45 } ] },
+        "kuehlschrank_sensor":     { "alarms": [ { "after_seconds": 45 } ] },
+        "kellergitter_sensor":     { "alarms": [ { "after_seconds": 5 } ], "buzzer_pattern": "3,100,100",
+                                     "quiet_hours": ["20:00", "06:30"] },
+        "gitter_oben_sensor":      { "alarms": [ { "after_seconds": 5 } ], "buzzer_pattern": "2,100,100",
+                                     "quiet_hours": ["20:00", "06:30"] },
+        "wohnzimmer_tuer_sensor":  { "alarms": [] },
+        "kinderzimmer_sensor":     { "alarms": [] }
+      }
+    },
+
+    // Message when a sensor battery runs low
+    "battery_alerts": {
+      "default": {
+        "low_percent": 20,
+        "critical_percent": 10,
+        "remind_every_days": 7    // 0 = no reminders
+      }
+    },
+
+    // Message when a device or the Matter server cannot be reached
+    "outage_alerts": {
+      "server_after_minutes": 5,
+      "default": {
+        "offline_after_days": 3,  // first message
+        "dead_after_days": 7,     // "probably dead"
+        "remind_every_days": 7    // repeat the "dead" message (0 = never)
+      }
+    },
+
+    // Hygrometer readings: record them and check the range [lowest, highest]
+    "climate": {
+      "default": {
+        "temperature_range_c": [18, 35],
+        "humidity_range_percent": [40, 60],
+        "send_alerts": false      // false: out of range is only logged
+      }
+    },
+
+    // House modes. Switch with:  matter_watchdog -c config.json mode away
+    "modes": {
+      "active_mode": "home",
+
+      // Automatic periods, which win over "active_mode". Example:
+      // { "mode": "vacation", "from": "2026-12-27", "to": "2027-01-03" }
+      "calendar": [],
+
+      "definitions": {
+        "home": {},   // normal: nothing is overridden
+
+        "away": {
+          "heating_c": 12,
+          "turn_off": ["bad_plug", "esstisch_light"],
+          "alert_when_opened": ["haustuer_sensor", "wohnzimmer_tuer_sensor"]
         },
-        "devices": {
-          "40": { "alarms": [ { "after": 45 } ] },
-          "37": { "alarms": [ { "after": 45 } ] },
-          "36": { "alarms": [ { "after": 5 } ], "payload": "3,100,100", "quiet": ["20:00", "06:30"] },
-          "35": { "alarms": [ { "after": 5 } ], "payload": "2,100,100", "quiet": ["20:00", "06:30"] },
-          "69": { "alarms": [] },
-          "83": { "alarms": [] }
-        }
-      },
-      "battery_alerts": {
-        "default": { "warn_percent": 20, "critical_percent": 10, "remind_days": 7 }
-      },
-      "climate": {
-        "default": { "temperature_c": [18, 35], "humidity_percent": [40, 60], "notify": false }
-      },
-      "modes": {
-        "current": "home",
-        "auto": [],
-        "modes": {
-          "home": {},
-          "away": { "heating": 12, "off": [55, 57], "alert_on_open": [84, 69] },
-          "vacation": { "heating": "min", "enforce": true, "off": [55, 57],
-                        "alert_on_open": [84, 69, 67, 68, 70, 83] }
+
+        "vacation": {
+          "heating_c": "min",            // lowest the thermostat can do
+          "undo_manual_changes": true,
+          "turn_off": ["bad_plug", "esstisch_light"],
+          "alert_when_opened": [
+            "haustuer_sensor", "wohnzimmer_tuer_sensor", "kueche_sensor",
+            "bad_unten_sensor", "bad_oben_sensor", "kinderzimmer_sensor"
+          ]
         }
       }
     }
   }
 }
-

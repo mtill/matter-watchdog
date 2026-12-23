@@ -56,20 +56,20 @@ class Schedule:
 
     @classmethod
     def parse(cls, raw: Any, *keys: str, convert: Callable[[Any], Any] = lambda v: v) -> "Schedule":
-        """From `[{"at": "20:00", "<key>": value, "weekdays": ["mon", ...]}, ...]`. One key: the value is that
+        """From `[{"time": "20:00", "<key>": value, "weekdays": ["mon", ...]}, ...]`. One key: the value is that
         entry's `convert`ed value; several keys: a dict of those present (a light's on / brightness / kelvin), passed through `convert`."""
         entries = []
         for i, item in enumerate(raw or []):
             try:
-                if not isinstance(item, Mapping) or "at" not in item:
-                    raise ValueError('expected an object with "at"')
-                if unknown := set(item) - {"at", "weekdays", *keys}:
-                    raise ValueError(f"unknown option {sorted(unknown)[0]!r} (allowed: at, weekdays, {', '.join(keys)})")
+                if not isinstance(item, Mapping) or "time" not in item:
+                    raise ValueError('expected an object with "time"')
+                if unknown := set(item) - {"time", "weekdays", *keys}:
+                    raise ValueError(f"unknown option {sorted(unknown)[0]!r} (allowed: time, weekdays, {', '.join(keys)})")
                 present = {k: item[k] for k in keys if k in item}
                 if not present:
                     raise ValueError(f"needs {' or '.join(map(repr, keys))}")
                 value = convert(present[keys[0]] if len(keys) == 1 else present)
-                entries.append((parse_time(item["at"]), value, parse_weekdays(item.get("weekdays"))))
+                entries.append((parse_time(item["time"]), value, parse_weekdays(item.get("weekdays"))))
             except (TypeError, ValueError) as e:
                 raise ValueError(f"[{i}]: {e}") from None
         return cls(entries)

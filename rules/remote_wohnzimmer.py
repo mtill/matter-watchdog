@@ -1,10 +1,10 @@
-"""Fernbedienung Wohnzimmer (BILRESA dual button, node 66) -> Esstisch Leuchte (node 57).
+"""Fernbedienung Wohnzimmer (BILRESA dual button) -> Esstisch Leuchte.
 
     button 1: single = next colour,     long = brighter (hold), double = reset (default brightness + colour temperature)
     button 2: single = previous colour, long = dimmer (hold),   double = toggle on/off
 """
 
-REMOTE, LIGHT = 66, 57
+REMOTE, LIGHT = "wohnzimmer_remote", "esstisch_light"  # device ids from the config
 DEFAULT = {"brightness": 100, "kelvin": 2700}
 PRESETS = [
     {"name": "warm white", "kelvin": 2700}, {"name": "daylight", "kelvin": 6500},
