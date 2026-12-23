@@ -1,7 +1,7 @@
 """Thermostats: a time schedule. All options are config (`rule_settings.heating`: a `default` every thermostat
 inherits, `per_device.<id>` on top). "Window open -> lower" is in window.py.
 
-    "heating": { "default": { "schedule": [ {"time": "20:00", "temperature_c": 5.5}, {"time": "06:00", "temperature_c": 18, "weekdays": ["mon"]} ],
+    "heating": { "default": { "schedule": [ {"time": "20:00", "temperature_c": 5.0}, {"time": "06:00", "temperature_c": 18, "weekdays": ["mon"]} ],
                               "apply_missed": false },
                  "per_device": { "wohnzimmer_thermostat": { "enabled": false } } }
 

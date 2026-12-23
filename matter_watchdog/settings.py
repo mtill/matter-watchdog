@@ -2,7 +2,7 @@
 edit, not a code edit. The shape is the same for every per-device rule:
 
     "heating": {
-      "default": { "schedule": [ { "time": "20:00", "temperature_c": 5.5 } ] },
+      "default": { "schedule": [ { "time": "20:00", "temperature_c": 5.0 } ] },
       "per_device": { "bad_oben_thermostat": { "keep_manual_change_hours": 2 },  # merged over the default: dicts
                       "wohnzimmer_thermostat": { "enabled": false } }           # merge, the rest replaces, null = off
     }

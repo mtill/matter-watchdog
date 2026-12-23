@@ -242,7 +242,7 @@ class Thermostat(Device):
     MODES = {0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "emergency heat", 6: "precooling", 7: "fan only", 8: "dry", 9: "sleep"}
     RECENT = 15.0  # seconds during which our own write counts as "the setpoint", until the device reports it
 
-    def __init__(self, *args: Any, min: float = 5.5, max: float = 30.0, step: float = 0.5, **kw: Any) -> None:
+    def __init__(self, *args: Any, min: float = 5.0, max: float = 30.0, step: float = 0.5, **kw: Any) -> None:
         super().__init__(*args, **kw)
         self.cfg_min, self.cfg_max, self.step = min, max, step
         self._written: tuple[float, float] | None = None
