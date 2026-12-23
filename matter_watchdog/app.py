@@ -11,7 +11,7 @@ import signal
 from pathlib import Path
 from typing import Any
 
-from . import ble, dashboard
+from . import api, ble, dashboard
 from .config import Config, load_config
 from .errors import SetupError
 from .hub import Hub
@@ -94,14 +94,22 @@ async def run(config_path: str | Path) -> int:
             log.info("Dashboard on port %d.", web.server_port)
         except OSError as e:  # the rules matter more than the chart
             log.error("Cannot start the dashboard: %s", e)
+    rest = None
+    if cfg.api is not None:
+        try:
+            rest = api.serve(hub, loop, **cfg.api)
+            log.info("REST API on port %d.", rest.server_port)
+        except OSError as e:  # the rules matter more than the API
+            log.error("Cannot start the REST API: %s", e)
     log.info("matter_watchdog running (pid %d).", os.getpid())
 
     await stop.wait()
     log.info("Shutting down ...")
+    for server in (rest, web):  # first: no new commands while shutting down
+        if server:
+            server.shutdown()
+            server.server_close()
     await tasks.aclose()
-    if web:
-        web.shutdown()
-        web.server_close()
     await rules.shutdown()
     await hub.aclose()
     with contextlib.suppress(OSError):

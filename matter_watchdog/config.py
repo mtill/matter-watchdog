@@ -1,19 +1,22 @@
-"""The JSON config says what *exists*; what should *happen* is Python (rules/). Validated once, then immutable."""
+"""The JSON config (comments allowed) says what *exists*; what should *happen* is Python (rules/). Validated once, then immutable."""
 
 import difflib
-import json
+import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import jsonc
 from .errors import SetupError
 
-KINDS = {"sensors": "sensor", "thermostats": "thermostat", "lights": "light", "plugs": "plug", "remotes": "remote", "hygrometers": "hygrometer"}
-TOP = ("server", "buzzer", "alerts", *KINDS, "rules", "data_dir", "hygrometer_data", "dashboard")
-ALERTS = ("script", "script_timeout_seconds", "ntfy", "telegram", "cooldown_seconds", "max_per_hour")
-# per kind: the sub-objects that become device options, e.g. thermostats[].setpoint {min, max, step} -> min=, max=, step=
-DEVICE_OPTIONS = {"thermostat": "setpoint", "light": "kelvin"}
+KINDS = {"contact_sensors": "sensor", "thermostats": "thermostat", "lights": "light", "plugs": "plug", "remotes": "remote", "hygrometers": "hygrometer"}
+TOP = ("matter_server", "buzzer", "alerts", *KINDS, "rules_folder", "rule_files", "rule_settings", "data_folder",
+       "hygrometer_csv_folder", "dashboard", "api")
+ALERTS = ("command", "command_timeout_seconds", "ntfy", "telegram", "repeat_cooldown_seconds", "max_messages_per_hour")
+# per kind: the sub-objects that become device options, e.g. thermostats[].setpoint_limits_c {min, max, step} -> min=, max=, step=
+DEVICE_OPTIONS = {"thermostat": "setpoint_limits_c", "light": "kelvin_limits"}
+FIRST_HYGROMETER_ID = 901  # hygrometers are not Matter devices: they are numbered 901, 902, ... in list order
 
 
 def unknown_option(key: Any, allowed: Collection[str]) -> str:
@@ -39,6 +42,7 @@ class Spec:
     name: str
     endpoint: int | None = 1
     options: dict[str, Any] = field(default_factory=dict)
+    id: str = ""  # what rules and the REST API call it (empty: a sensor that is not in the config)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,7 @@ class Config:
     data_dir: Path
     hygrometer_data: Path
     dashboard: dict[str, Any] | None  # {"host", "port"}; None: no dashboard
+    api: dict[str, Any] | None = None  # {"token", "host", "port"}; None: no REST API
 
     @property
     def names(self) -> dict[int, str]:
@@ -82,7 +87,7 @@ class Config:
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     try:
-        raw = json.loads(path.read_text("utf-8"))
+        raw = jsonc.loads(path.read_text("utf-8"))
     except OSError as e:
         raise SetupError(f"cannot read {path}: {e}") from None
     except ValueError as e:
@@ -90,9 +95,9 @@ def load_config(path: str | Path) -> Config:
     check_keys(raw, TOP, "config")
     base = path.parent
 
-    url = (raw.get("server") or {}).get("url")
+    url = (raw.get("matter_server") or {}).get("url")
     if not isinstance(url, str):
-        raise SetupError('config: "server": {"url": "ws://host:5580/ws"} is required')
+        raise SetupError('config: "matter_server": {"url": "ws://host:5580/ws"} is required')
     buzzer = None
     if (b := raw.get("buzzer")) is not None:
         check_keys(b, ("host", "port"), "buzzer")
@@ -105,38 +110,49 @@ def load_config(path: str | Path) -> Config:
         for i, d in enumerate(raw.get(section) or []):
             where = f"{section}[{i}]"
             sub = DEVICE_OPTIONS.get(kind)
-            own = ("address", "color") if kind == "hygrometer" else ()
-            check_keys(d, ("node_id", "name", "endpoint", *own, *([sub] if sub else [])), where)
-            node = d.get("node_id")
+            own = ("bluetooth_address", "color") if kind == "hygrometer" else ()
+            check_keys(d, ("id", "node_id", "name", "endpoint", *own, *([sub] if sub else [])), where)
+            node = d.get("node_id", FIRST_HYGROMETER_ID + i if kind == "hygrometer" else None)
             if isinstance(node, bool) or not isinstance(node, int):
                 raise SetupError(f"{where}: node_id (an integer) is required")
+            ident = d.get("id")
+            if not isinstance(ident, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", ident) or ident == "default":
+                raise SetupError(f'{where}: "id" is required: lowercase letters, digits and _, starting with a letter'
+                                 ' (not "default")')
+            if any(s.id == ident for s in devices.values()):
+                raise SetupError(f"{where}: id {ident!r} is used twice")
             if node in devices:
                 raise SetupError(f"{where}: node {node} is already configured as a {devices[node].kind}")
             options = d.get(sub) or {} if sub else {}
             check_keys(options, ("min", "max", "step") if kind == "thermostat" else ("min", "max"), f"{where}.{sub}")
             if "min" in options and "max" in options and options["min"] >= options["max"]:
                 raise SetupError(f"{where}.{sub}: min must be lower than max")
-            if kind == "hygrometer":  # no Matter node: node_id is any unused number
-                if not isinstance(d.get("address"), str):
-                    raise SetupError(f'{where}: "address" (the Bluetooth address) is required')
-                if any(s.options.get("address") == d["address"] for s in devices.values()):
-                    raise SetupError(f"{where}: address {d['address']} is used twice")
-                if any(s.kind == kind and s.name == d.get("name") for s in devices.values()):
-                    raise SetupError(f"{where}: name {d.get('name')!r} is used twice (it names the CSV folder)")
-                options = {k: d[k] for k in own if k in d}
+            if kind == "hygrometer":  
+                if not isinstance(d.get("bluetooth_address"), str):
+                    raise SetupError(f'{where}: "bluetooth_address" is required')
+                if any(s.options.get("address") == d["bluetooth_address"] for s in devices.values()):
+                    raise SetupError(f"{where}: bluetooth_address {d['bluetooth_address']} is used twice")
+                options = {"address": d["bluetooth_address"], **({"color": d["color"]} if "color" in d else {})}
             endpoint = d.get("endpoint", None if kind in ("sensor", "remote") else 1)  # None: whichever endpoint reports
-            devices[node] = Spec(kind, node, d.get("name") or f"{kind} {node}", endpoint, options)
+            name = d.get("name") or f"{kind} {node}"
+            if any(s.name == name for s in devices.values()):
+                raise SetupError(f"{where}: name {name!r} is used twice")
+            devices[node] = Spec(kind, node, name, endpoint, options, ident)
 
-    rules = raw.get("rules")
-    rules = {"dir": rules} if isinstance(rules, str) else rules or {}
-    check_keys(rules, ("dir", "files", "settings"), "rules")
-    data_dir = base / raw.get("data_dir", ".")
+    settings = raw.get("rule_settings") or {}
+    if not isinstance(settings, dict):
+        raise SetupError('config: "rule_settings" must be an object with one block per rule')
+    data_dir = base / raw.get("data_folder", ".")
     if (dashboard := raw.get("dashboard")) is not None:
         check_keys(dashboard, ("host", "port"), "dashboard")
+    if (api := raw.get("api")) is not None:
+        check_keys(api, ("host", "port", "token"), "api")
+        if not isinstance(api.get("token"), str) or not re.fullmatch(r"[!-~]{16,}", api["token"]):
+            raise SetupError('api: "token" is required: at least 16 characters, no spaces or umlauts')
     return Config(
         path, url, buzzer, alerts, devices,
-        base / rules["dir"] if "dir" in rules else None,
-        tuple(base / f for f in rules.get("files", ())),
-        rules.get("settings") or {}, data_dir,
-        base / raw.get("hygrometer_data", "hygrometer-data"), dashboard,
+        base / raw["rules_folder"] if "rules_folder" in raw else None,
+        tuple(base / f for f in raw.get("rule_files", ())),
+        settings, data_dir,
+        base / raw.get("hygrometer_csv_folder", "hygrometer-data"), dashboard, api,
     )

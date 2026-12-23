@@ -1,11 +1,11 @@
 """Message when a sensor's battery runs low - a dead sensor otherwise looks exactly like a closed window.
 
-`rules.settings.battery_alerts` (`default` + `devices.<node>`):
+`rule_settings.battery_alerts` (`default` + `per_device.<name>`):
 
-    "battery_alerts": { "default": { "warn_percent": 20, "critical_percent": 10, "remind_days": 7 } }
+    "battery_alerts": { "default": { "low_percent": 20, "critical_percent": 10, "remind_every_days": 7 } }
 
-One message when the level drops to "low" (<= warn_percent), one at "critically low" (<= critical_percent);
-`remind_days` repeats it while it stays low (0 = never). It re-arms once the battery is MARGIN points better. The
+One message when the level drops to "low" (<= low_percent), one at "critically low" (<= critical_percent);
+`remind_every_days` repeats it while it stays low (0 = never). It re-arms once the battery is MARGIN points better. The
 device's own charge level and "replace" flag count too; the worst verdict wins. What was sent is in `w.state`, so a
 restart or reload does not message again.
 """
@@ -14,7 +14,7 @@ from datetime import datetime
 
 from matter_watchdog import SetupError, number, positive
 
-OPTIONS = {"warn_percent": positive, "critical_percent": positive, "remind_days": number}
+OPTIONS = {"low_percent": positive, "critical_percent": positive, "remind_every_days": number}
 OK, WARNING, CRITICAL = 0, 1, 2
 LABEL = {WARNING: "low", CRITICAL: "critically low"}
 MARGIN = 5
@@ -24,10 +24,10 @@ REMIND_CHECK = 6 * 3600
 def setup(w):
     limits = {}
     for node, cfg in w.device_settings("battery_alerts", OPTIONS, kind="sensor"):
-        warn, critical = cfg.get("warn_percent"), cfg.get("critical_percent")
+        warn, critical = cfg.get("low_percent"), cfg.get("critical_percent")
         if warn is None or critical is None or critical > warn or warn >= 100:
-            raise SetupError(f"battery_alerts[{node}]: needs critical_percent <= warn_percent < 100")
-        limits[node] = (warn, critical, cfg.get("remind_days", 0) * 86400)
+            raise SetupError(f"battery_alerts[{node}]: needs critical_percent <= low_percent < 100")
+        limits[node] = (warn, critical, cfg.get("remind_every_days", 0) * 86400)
 
     if not limits:  # no settings: handle nothing (an empty device list in on_change would mean "every device")
         return

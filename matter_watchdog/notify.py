@@ -99,8 +99,8 @@ def _secret(cfg: dict[str, Any], key: str) -> str | None:
 def channels_from(alerts: dict[str, Any]) -> list[Channel]:
     """The channels of the config's `alerts` section."""
     found: list[Channel] = []
-    if script := alerts.get("script"):
-        found.append(Script(script, alerts.get("script_timeout_seconds", 60)))
+    if command := alerts.get("command"):
+        found.append(Script(command, alerts.get("command_timeout_seconds", 60)))
     if (ntfy := alerts.get("ntfy")) is not None:
         headers = {"Title": "matter_watchdog", **({"Priority": ntfy["priority"]} if "priority" in ntfy else {})}
         if token := _secret(ntfy, "token"):

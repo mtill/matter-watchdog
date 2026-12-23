@@ -8,6 +8,7 @@ logged and nothing else is affected.
 """
 
 import asyncio
+import difflib
 import importlib.util
 import inspect
 import logging
@@ -66,30 +67,35 @@ class Rules:
 
     # -- devices -----------------------------------------------------------------------------------
 
-    def sensor(self, node: int, name: str | None = None) -> Sensor:
+    # A device is given by its config id ("esstisch_light") or its node id.
+
+    def _node(self, ref: int | str, kind: str) -> int:
+        return self.node(ref, kind) if isinstance(ref, str) else ref
+
+    def sensor(self, node: int | str, name: str | None = None) -> Sensor:
         """Any contact sensor; it need not be in the config."""
-        return self.hub.device("sensor", node, name)  # type: ignore[return-value]
+        return self.hub.device("sensor", self._node(node, "sensor"), name)  # type: ignore[return-value]
 
-    def thermostat(self, node: int) -> Thermostat:
-        return self.hub.device("thermostat", node)  # type: ignore[return-value]
+    def thermostat(self, node: int | str) -> Thermostat:
+        return self.hub.device("thermostat", self._node(node, "thermostat"))  # type: ignore[return-value]
 
-    def light(self, node: int) -> Light:
-        return self.hub.device("light", node)  # type: ignore[return-value]
+    def light(self, node: int | str) -> Light:
+        return self.hub.device("light", self._node(node, "light"))  # type: ignore[return-value]
 
-    def plug(self, node: int) -> Plug:
-        return self.hub.device("plug", node)  # type: ignore[return-value]
+    def plug(self, node: int | str) -> Plug:
+        return self.hub.device("plug", self._node(node, "plug"))  # type: ignore[return-value]
 
-    def remote(self, node: int) -> Remote:
-        return self.hub.device("remote", node)  # type: ignore[return-value]
+    def remote(self, node: int | str) -> Remote:
+        return self.hub.device("remote", self._node(node, "remote"))  # type: ignore[return-value]
 
     def devices(self, kind: str) -> list[Any]:
         """Every configured device of this kind, as device objects (`for heater in w.devices("thermostat")`)."""
         return [self.hub.device(kind, n) for n in self.inventory(kind)]
 
     def section(self, rule: str, schema: Mapping[str, Validator], required: Iterable[str] = ()) -> dict[str, Any] | None:
-        """Validated `rules.settings.<rule>` for a rule that is not per device; None (and a warning) if it is missing."""
+        """Validated `rule_settings.<rule>` for a rule that is not per device; None (and a warning) if it is missing."""
         if (raw := self.settings.get(rule)) is None:
-            self.log.warning("No rules.settings.%s in the config: this rule does nothing.", rule)
+            self.log.warning("No rule_settings.%s in the config: this rule does nothing.", rule)
             return None
         cfg = validate(raw, schema, rule)
         if missing := [k for k in required if cfg.get(k) is None]:
@@ -99,6 +105,27 @@ class Rules:
     def inventory(self, kind: str) -> list[int]:
         """Node ids of every configured device of this kind."""
         return self.hub.cfg.of_kind(kind)
+
+    def node(self, ident: Any, *kinds: str) -> int:
+        """Node id of the configured device with this id (of one of `kinds`, if given)."""
+        specs = self.hub.cfg.devices.items()
+        known = {s.id: n for n, s in specs if not kinds or s.kind in kinds}
+        if not isinstance(ident, str) or ident not in known:
+            what = " or ".join(kinds) or "device"
+            hint = difflib.get_close_matches(str(ident), list(known), n=1)
+            raise SetupError(f"{ident!r} is not the id of a configured {what}" + (f". Did you mean {hint[0]!r}?" if hint else ""))
+        return known[ident]
+
+    def node_list(self, *kinds: str) -> Validator:
+        """Validator: a non-empty list of device ids, converted to node ids."""
+        def check(v: Any) -> list[int]:
+            if not isinstance(v, list) or not v:
+                raise ValueError(f"a non-empty list of device ids, got {v!r}")
+            try:
+                return [self.node(ident, *kinds) for ident in v]
+            except SetupError as e:
+                raise ValueError(str(e)) from None
+        return check
 
     def any_open(self, *sensors: Sensor) -> bool:
         return any(s.is_open for s in sensors)
@@ -111,27 +138,30 @@ class Rules:
               on_stop: Callable[[], Any], settle: float = 3.0) -> Guard:
         return Guard(self, f"{self.name}:{name}", sensors, delay=delay, on_start=on_start, on_stop=on_stop, settle=settle)
 
-    def device_settings(self, rule: str, schema: Mapping[str, Validator], *, kind: str,
+    def device_settings(self, rule: str, schema: Mapping[str, Validator], *, kind: str | tuple[str, ...],
                         listed_only: bool = False, section: Mapping[str, Any] | None = None) -> list[tuple[int, dict[str, Any]]]:
         """The devices a rule handles with their options: `for node, cfg in w.device_settings(...)`.
 
-        Reads `rules.settings.<rule>` (see settings.py): every configured device of `kind` gets the `default` options
-        with its own `devices.<node>` entry on top; with `listed_only` only devices that have an entry. Devices with
+        Reads `rule_settings.<rule>` (see settings.py): every configured device of `kind` (one or several) gets the `default` options
+        with its own `per_device.<id>` entry on top; with `listed_only` only devices that have an entry. Devices with
         `"enabled": false` are skipped. A rule without settings logs a warning and handles nothing. `section`: use
-        this settings object instead of `rules.settings.<rule>` (for rules with several parts)."""
+        this settings object instead of `rule_settings.<rule>` (for rules with several parts)."""
         section = self.settings.get(rule) if section is None else section
         if section is None:
-            self.log.warning("No rules.settings.%s in the config: this rule does nothing.", rule)
+            self.log.warning("No rule_settings.%s in the config: this rule does nothing.", rule)
             return []
-        check_keys(section, ("default", "devices"), rule)
+        check_keys(section, ("default", "per_device"), rule)
+        kinds = (kind,) if isinstance(kind, str) else kind
+        inventory = [n for k in kinds for n in self.inventory(k)]
         listed: dict[int, Any] = {}
-        for key, options in (section.get("devices") or {}).items():
-            if not str(key).isdigit() or int(key) not in self.inventory(kind):
-                raise SetupError(f"{rule}.devices: {key!r} is not the node id of a configured {kind}")
-            listed[int(key)] = options or {}
+        for ident, options in (section.get("per_device") or {}).items():
+            try:
+                listed[self.node(ident, *kinds)] = options or {}
+            except SetupError as e:
+                raise SetupError(f"{rule}.per_device: {e}") from None
         out = []
-        for node in listed if listed_only else self.inventory(kind):
-            options = validate(merge(section.get("default") or {}, listed.get(node, {})), {**schema, "enabled": flag}, f"{rule}[{node}]")
+        for node in listed if listed_only else inventory:
+            options = validate(merge(section.get("default") or {}, listed.get(node, {})), {**schema, "enabled": flag}, f"{rule}[{self.hub.cfg.devices[node].id}]")
             if options.get("enabled", True):
                 out.append((node, options))
         return out

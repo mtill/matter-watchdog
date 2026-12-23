@@ -50,7 +50,8 @@ class Hub:
         self.state = State(cfg.state_file if persist else None)
         self.history = History(cfg.history_file if persist else None, now)
         self.alerts = Alerts(channels_from(cfg.alerts), now, record=self.history.record,
-                             cooldown=cfg.alerts.get("cooldown_seconds", 60), max_per_hour=cfg.alerts.get("max_per_hour", 30))
+                             cooldown=cfg.alerts.get("repeat_cooldown_seconds", 60),
+                             max_per_hour=cfg.alerts.get("max_messages_per_hour", 30))
         self.buzzer = Buzzer(*cfg.buzzer) if cfg.buzzer else None
         self.ledger, self.bus, self.tasks = Ledger(), Bus(), Tasks()  # the tasks are the arbiters': they outlive a rule reload
         self.devices: dict[int, Device] = {}
