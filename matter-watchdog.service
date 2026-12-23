@@ -1,4 +1,4 @@
-# Install: in /home/beck/matter-watchdog
+# Install: in /home/user/matter-watchdog
 #   python3 -m venv .venv && .venv/bin/pip install -e .
 #   sudo cp matter-watchdog.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now matter-watchdog
@@ -10,11 +10,11 @@ Wants=network-online.target bluetooth.target
 
 [Service]
 Type=simple
-User=beck
+User=user
 # access to BlueZ for the hygrometers (remove if your system has no "bluetooth" group: getent group bluetooth)
 SupplementaryGroups=bluetooth
-WorkingDirectory=/home/beck/matter-watchdog
-ExecStart=/home/beck/matter-watchdog/.venv/bin/python -m matter_watchdog --config /home/beck/matter-watchdog/config.json
+WorkingDirectory=/home/user/matter-watchdog
+ExecStart=/home/user/matter-watchdog/.venv/bin/python -m matter_watchdog --config /home/user/matter-watchdog/config.json
 ExecReload=/bin/kill -HUP $MAINPID
 # Restart on any exit - a watchdog that is down protects nothing.
 Restart=always
