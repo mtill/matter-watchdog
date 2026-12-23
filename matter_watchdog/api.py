@@ -6,6 +6,8 @@
     PUT /api/lights/<light>/brightness            {"percent": 40}
     PUT /api/lights/<light>/color                 {"rgb": "#ff8800"}
     PUT /api/lights/<light>/color-temperature     {"kelvin": 2700}
+    GET /api/mode                                 the house mode and the available ones
+    PUT /api/mode                                 {"mode": "away"}
 
 <light> is the light's id from the config (or its node id). Paths follow /api/<device type>/<device>/<property>: GET
 reads, PUT sets. To add an endpoint, write its method and add one line to `ROUTES`.
@@ -23,8 +25,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from .errors import TRANSIENT, DeviceError
+from .config import set_active_mode
+from .errors import TRANSIENT, DeviceError, SetupError
 from .hub import Hub
+from .rules import RuleSet
 
 log = logging.getLogger("matter_watchdog.api")
 MAX_BODY = 4096
@@ -129,7 +133,54 @@ class Lights:
         return answer
 
 
-# (method, path, method of `Lights`). A {part} of the path is passed as an argument; PUT also passes the body.
+class Modes:
+    """The house mode (rules/modes.py). All methods run on the event loop; none of them awaits, so two requests never
+    interleave."""
+
+    def __init__(self, hub: Hub, rules: RuleSet, reload: Callable[[], None]) -> None:
+        self.hub, self.rules, self.reload = hub, rules, reload
+
+    async def get(self) -> dict[str, Any]:
+        if "active" not in (report := self.rules.reports().get("modes", {})):
+            raise ApiError(404, "modes are not set up (rules/modes.py and rule_settings.modes)")
+        return report
+
+    async def put(self, body: Any) -> dict[str, Any]:
+        name = field(body, "mode")
+        before = await self.get()
+        if name not in before["available"]:
+            raise ApiError(400, f'"mode" must be one of: {", ".join(before["available"])}')
+        if name != before["selected"]:  # a reload puts mode values back over manual changes: not for a no-op
+            self._switch(name)
+            self.hub.history.record("api", request=body)
+        now = await self.get()
+        answer: dict[str, Any] = {"ok": True, **now}
+        if now["active"] != name:
+            answer["warning"] = f"the calendar keeps {now['active']!r} active; {name!r} applies when that period ends"
+        elif self.hub.connected is not True:
+            answer["warning"] = "saved; not connected to matterjs-server, the devices follow once it is back"
+        return answer
+
+    def _switch(self, name: str) -> None:
+        """Save to the config (as `matter_watchdog mode` does) and reload; a config that does not load is put back."""
+        try:
+            restore = set_active_mode(self.hub.cfg.path, name)
+            try:
+                self.reload()
+                if (self.rules.reports().get("modes") or {}).get("selected") != name:
+                    raise SetupError("the reloaded config did not take the new mode")
+            except Exception:
+                restore()
+                raise
+        except SetupError as e:
+            log.error("Cannot switch to mode %s: %s", name, e)
+            raise ApiError(409, f"mode not changed: {e}") from None
+        except OSError as e:
+            log.error("Cannot switch to mode %s: %s", name, e)
+            raise ApiError(500, "mode not changed: cannot read or write the config file") from None
+
+
+# (method, path, method of `Lights` or `Modes`). A {part} of the path is passed as an argument; PUT also passes the body.
 ROUTES = (
     ("GET", "/api/lights", Lights.list),
     ("GET", "/api/lights/{light}", Lights.get),
@@ -137,6 +188,8 @@ ROUTES = (
     ("PUT", "/api/lights/{light}/brightness", Lights.set_brightness),
     ("PUT", "/api/lights/{light}/color", Lights.set_color),
     ("PUT", "/api/lights/{light}/color-temperature", Lights.set_color_temperature),
+    ("GET", "/api/mode", Modes.get),
+    ("PUT", "/api/mode", Modes.put),
 )
 
 
@@ -156,6 +209,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 10  # a client that stops sending must not keep a thread forever
     token: bytes
     lights: Lights
+    modes: Modes
     loop: asyncio.AbstractEventLoop
 
     def do_GET(self) -> None:
@@ -196,7 +250,8 @@ class Handler(BaseHTTPRequestHandler):
         action, args = find_route(method, urlsplit(self.path).path)
         if method == "PUT":
             args.append(self._body())
-        return self._run(action(self.lights, *args))
+        target = self.modes if action in vars(Modes).values() else self.lights
+        return self._run(action(target, *args))
 
     def _body(self) -> Any:
         try:
@@ -222,10 +277,11 @@ class Handler(BaseHTTPRequestHandler):
         log.debug("%s - %s", self.address_string(), format % args)
 
 
-def serve(hub: Hub, loop: asyncio.AbstractEventLoop, token: str, host: str = "0.0.0.0",
-          port: int = 6142) -> ThreadingHTTPServer:
+def serve(hub: Hub, loop: asyncio.AbstractEventLoop, token: str, host: str = "0.0.0.0", port: int = 6142, *,
+          rules: RuleSet, reload: Callable[[], None]) -> ThreadingHTTPServer:
     """Start serving in a background thread; stop with `.shutdown()` and `.server_close()`."""
-    handler = type("ApiHandler", (Handler,), {"token": token.encode(), "lights": Lights(hub), "loop": loop})
+    handler = type("ApiHandler", (Handler,), {
+        "token": token.encode(), "lights": Lights(hub), "modes": Modes(hub, rules, reload), "loop": loop})
     server = ThreadingHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="api").start()
     return server

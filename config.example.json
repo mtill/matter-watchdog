@@ -66,8 +66,8 @@
   "dashboard": { "port": 6141 },   // charts at http://<this machine>:6141/
   "rules_folder": "rules",         // the Python rule files
 
-  // REST API for the lights (see README). Remove this block to switch it off.
-  // Anyone who has the token can control the lights: keep this file private.
+  // REST API for the lights and the house mode (see README). Remove this block to switch it off.
+  // Anyone who has the token can control the lights and the mode: keep this file private.
   "api": {
     "port": 6142,
     "token": "YOUR_TOKEN_SEE_README"

@@ -68,18 +68,22 @@ async def run(config_path: str | Path) -> int:
     current = cfg
 
     def reload() -> None:
+        """SetupError: nothing changed."""
         nonlocal current
+        new = load_config(config_path)
+        if _static(new) != _static(current):
+            log.warning("Reload: only the rules and their settings are reloaded; restart to apply the other changes.")
+        rules.reload(new)
+        current = new
+        log.info("Reloaded the rules: %s", ", ".join(w.name for w in rules.rules) or "none")
+
+    def on_hup() -> None:
         try:
-            new = load_config(config_path)
-            if _static(new) != _static(current):
-                log.warning("Reload: only the rules and their settings are reloaded; restart to apply the other changes.")
-            rules.reload(new)
-            current = new
-            log.info("Reloaded the rules: %s", ", ".join(w.name for w in rules.rules) or "none")
+            reload()
         except SetupError as e:
             log.error("Reload failed, the running rules are untouched: %s", e)
 
-    for sig, handler in ((signal.SIGTERM, stop.set), (signal.SIGINT, stop.set), (signal.SIGHUP, reload)):
+    for sig, handler in ((signal.SIGTERM, stop.set), (signal.SIGINT, stop.set), (signal.SIGHUP, on_hup)):
         loop.add_signal_handler(sig, handler)
     cfg.pid_file.parent.mkdir(parents=True, exist_ok=True)
     cfg.pid_file.write_text(str(os.getpid()))
@@ -98,7 +102,7 @@ async def run(config_path: str | Path) -> int:
     rest = None
     if cfg.api is not None:
         try:
-            rest = api.serve(hub, loop, **cfg.api)
+            rest = api.serve(hub, loop, rules=rules, reload=reload, **cfg.api)
             log.info("REST API on port %d.", rest.server_port)
         except OSError as e:  # the rules matter more than the API
             log.error("Cannot start the REST API: %s", e)

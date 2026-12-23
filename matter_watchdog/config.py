@@ -1,9 +1,12 @@
 """The JSON config (comments allowed) says what *exists*; what should *happen* is Python (rules/). Validated once, then immutable."""
 
 import difflib
+import json
 import logging
+import os
 import re
-from collections.abc import Collection
+import shutil
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -98,6 +101,33 @@ def prepare_data_dir(cfg: Config) -> None:
         if old.is_file() and not new.exists():
             old.rename(new)
             logging.getLogger("matter_watchdog").info("Moved %s to %s.", old, new)
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """Atomically, keeping the permissions: the config holds the API token."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.touch(mode=0o600)
+    shutil.copymode(path, tmp)
+    tmp.write_text(text, "utf-8", newline="")
+    os.replace(tmp, path)
+
+
+def set_active_mode(path: Path, name: str) -> Callable[[], None]:
+    """Change `rule_settings.modes.active_mode` in the config file; only that value is touched, so comments and layout
+    stay. Returns a function that puts the previous text back."""
+    with path.open(encoding="utf-8", newline="") as fh:  # newline="": keep CRLF line ends
+        text = fh.read()
+    # search with the comments blanked (same positions), so a commented-out example is never edited
+    current = re.search(r'("active_mode"\s*:\s*)"[^"]*"', jsonc.blank_comments(text))
+    if current is None:
+        raise SetupError('rule_settings.modes has no "active_mode" key - add  "active_mode": "home"  there first.')
+    new = text[:current.start()] + current.group(1) + json.dumps(name) + text[current.end():]
+    try:
+        jsonc.loads(new)  # refuse to write anything that is not valid
+    except ValueError as e:
+        raise SetupError(f"{path} is not valid JSON: {e}") from None
+    _replace_file(path, new)
+    return lambda: _replace_file(path, text)
 
 
 def load_config(path: str | Path) -> Config:

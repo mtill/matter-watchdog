@@ -13,8 +13,8 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import app, jsonc
-from .config import Config, load_config
+from . import app
+from .config import Config, load_config, set_active_mode
 from .devices import Device
 from .errors import MatterError, SetupError
 from .hub import Hub, Sub
@@ -131,7 +131,6 @@ def cmd_history(cfg: Config, a: argparse.Namespace) -> int:
 
 def cmd_mode(cfg: Config, a: argparse.Namespace) -> int:
     """Switch `rule_settings.modes.active_mode` in the config file (only that value is touched) and reload the daemon."""
-    text = cfg.path.read_text("utf-8")
     modes = cfg.settings.get("modes") or {}
     names = ["home", *[m for m in modes.get("definitions", {}) if m != "home"]]
     if a.name is None:
@@ -140,16 +139,7 @@ def cmd_mode(cfg: Config, a: argparse.Namespace) -> int:
     if a.name not in names:
         print(f"{a.name!r} is not defined. Available: {', '.join(names)}.", file=sys.stderr)
         return 2
-    # search with the comments blanked (same positions), so a commented-out example is never edited
-    current = re.search(r'("active_mode"\s*:\s*)"[^"]*"', jsonc.blank_comments(text))
-    if current is None:
-        print('rule_settings.modes has no "active_mode" key - add  "active_mode": "home"  there first.', file=sys.stderr)
-        return 2
-    new = text[:current.start()] + current.group(1) + json.dumps(a.name) + text[current.end():]
-    jsonc.loads(new)  # refuse to write anything that is not valid
-    tmp = cfg.path.with_name(cfg.path.name + ".tmp")
-    tmp.write_text(new, "utf-8")
-    os.replace(tmp, cfg.path)
+    set_active_mode(cfg.path, a.name)
     print(f"mode: {a.name}")
     try:
         os.kill(int(cfg.pid_file.read_text()), signal.SIGHUP)

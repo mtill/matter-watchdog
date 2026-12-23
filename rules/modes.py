@@ -104,6 +104,11 @@ def setup(w):
 
     w.on_connection(lambda up: up and refresh())
 
+    # shown by `matter_watchdog status`, and what the REST API reads (GET /api/mode)
+    w.report(lambda: {"active": active(), "selected": current, "available": list(modes),
+                      "calendar": [{"mode": m, "from": start.isoformat(" ", "minutes"), "until": stop.isoformat(" ", "minutes")}
+                                   for start, stop, m in auto if stop > w.now()]})
+
     @w.on_startup
     def start():
         refresh()  # a reload while connected: apply again with the new settings

@@ -8,7 +8,7 @@ The JSON config says what *exists*; what should *happen* is Python (`rules/`). P
     matter_watchdog -c config.json              # run the daemon (SIGHUP reloads rules + settings)
     matter_watchdog -c config.json status       # what the running daemon is doing
     matter_watchdog -c config.json history -n 50 --node 21 --since 6h
-    matter_watchdog -c config.json mode away    # edit rule_settings.modes.active_mode and reload the daemon
+    matter_watchdog -c config.json mode away    # edit rule_settings.modes.active_mode and reload the daemon (also: PUT /api/mode)
     matter_watchdog -c config.json thermostat set 21 20.5 | light on 40 | light set 40 --brightness 40 --kelvin 2700 | plug toggle 50
     matter_watchdog -c config.json monitor --duration 60 [--raw]    # remote button events
 
@@ -20,7 +20,7 @@ The JSON config says what *exists*; what should *happen* is Python (`rules/`). P
 `hygrometer_csv_folder` and reports out-of-range values. With `"dashboard": {"port": 6141}` the daemon serves the charts on
 all interfaces, without a login (`"host": "127.0.0.1"` limits it to this computer).
 
-## REST API (lights)
+## REST API (lights, house mode)
 
 Enabled by `"api": {"port": 6142, "token": "..."}` in the config (`"host": "127.0.0.1"` limits it to this computer).
 Create a new token with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` and restart the daemon.
@@ -46,7 +46,23 @@ matterjs-server; the state shown by GET follows when the light reports it. The R
 Errors are `{"error": "..."}` with status 400 (bad request), 401 (token), 404 (unknown path or light), 405 (wrong
 method), 502 / 503 / 504 (light or matterjs-server unreachable).
 
-New endpoints follow `/api/<device type>/<device>/<property>`; they are listed in `ROUTES` in `api.py`.
+### House mode
+
+| Request         | Body               | Effect                               |
+|-----------------|--------------------|--------------------------------------|
+| `GET /api/mode` |                    | active mode and the available ones   |
+| `PUT /api/mode` | `{"mode": "away"}` | switch the mode                      |
+
+    curl -H "$AUTH" http://localhost:6142/api/mode
+    curl -H "$AUTH" -X PUT http://localhost:6142/api/mode -d '{"mode": "away"}'
+
+The answer has `active` (in effect now), `selected` (`active_mode` in the config), `available` and `calendar` (current
+and coming periods). `PUT` does what `matter_watchdog mode` does: it saves `active_mode` in the config file and reloads
+the rules and their settings, including other edits you made to them since the last reload. If the config then does not
+load, the old file is put back (409). A calendar period still wins: the answer then carries a `warning`. `"ok"` means the
+mode was saved and loaded; the devices follow. 404: modes are not set up.
+
+New device endpoints follow `/api/<device type>/<device>/<property>`; they are listed in `ROUTES` in `api.py`.
 
 ## Outage and battery alerts
 
