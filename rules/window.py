@@ -5,7 +5,8 @@
     "window": { "default": { "open_for_seconds": 20, "restore_when_closed": false },
                 "devices": { "bad_unten_thermostat": { "sensors": ["haustuer_sensor"], "lower_to_c": 16 } } }
 
-`sensors`: any of them open for `open_for_seconds`. `lower_to_c` (thermostats only): "min" (default) or a temperature;
+`sensors`: any of them open for `open_for_seconds`. `lower_to_c` (thermostats only): "min" (default) or a temperature,
+which is raised to the lowest the thermostat can do if that is higher (5.0 on a thermostat whose minimum is 5.5 gives 5.5);
 a plug is switched off. `closed_for_seconds` (default 3): pause after the last one closed. `restore_when_closed`
 (default true): the device returns to what it was (a heating schedule's current value, a plug's earlier state);
 false: it stays down / off.
@@ -49,7 +50,8 @@ def _watch(w, node, device, cfg):
     def value():
         if device.kind == "plug":
             return False
-        return device.minimum if target == "min" else float(target)
+        low, high = device.limits  # what this thermostat accepts: the target is clamped, never refused
+        return low if target == "min" else min(high, max(low, float(target)))
 
     def start():
         arbiter.override("window", value if device.kind == "thermostat" else False, priority=50, enforce=True)

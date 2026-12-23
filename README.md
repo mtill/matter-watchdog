@@ -89,6 +89,15 @@ Handlers may take no parameter. Helpers: `w.task/cancel/is_running`, `w.after(se
 `w.between`, `w.settings`, `w.device_settings`, `w.arbiter`, `w.guard`, `w.record`, `w.report`.
 Do work in handlers, not in `setup` (`w.task` starts tasks immediately).
 
+Files the daemon writes (state, history, status, pid) live in `data/` next to the config (`data_folder` changes it; `.`
+means next to the config). A state or history file left there by an older version is moved into `data/` on the first start.
+
+Enforced overrides (an open window, a mode's `undo_manual_changes`) are driven by the device's own reports, so battery
+thermostats are not woken for nothing: the value is written once; our own write coming back is ignored; a hand-made
+change is put back `Arbiter.SETTLE` (5 s) after it was reported (a dial turned click by click counts as one); and every
+`Arbiter.SAFETY` (10 min) the tracked value is re-checked in case a report got lost. A re-check reads the tracked state
+and sends nothing unless the value differs.
+
 Rule options live in `rule_settings.<rule>` as `default` + `per_device.<device id>` (dicts merge, `null` switches off).
 In `window`, the list is called `devices`: only the devices in it take part.
 `config.json` may contain `//` and `/* */` comments (but no trailing commas); a rule declares a

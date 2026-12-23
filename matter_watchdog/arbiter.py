@@ -10,15 +10,18 @@ it back" breaks as soon as two rules do it or the schedule changes meanwhile. Th
     heater.release("window")                              # back to the base - the *current* one
 
 * `set_base(v)`      the normal value (a schedule, a default). While an override is active it is only remembered.
-* `override(source, v, priority=, enforce=, duration=, snapshot=)`  take the device over. `enforce` re-writes
-  every `INTERVAL` seconds (a hand-made change is put back); `duration` ends it by itself (even across a restart);
+* `override(source, v, priority=, enforce=, duration=, snapshot=)`  take the device over. `enforce` keeps it that
+  way: a hand-made change is put back `SETTLE` seconds after it is reported, and the value is re-checked every
+  `SAFETY` seconds in case a report got lost; `duration` ends it by itself (even across a restart);
   `snapshot=False` keeps the base at what `set_base` last said instead of what the device has right now.
   `v` may be a callable, evaluated whenever it is written (`lambda: heater.minimum`).
 * `release(source)`  end one override; when the last one ends, the base is written once.
 
 The first override remembers what the device had as the base. The base is saved while it is owed to the device,
-so a restart in between still restores it. Values are written only if the device does not already have them;
-an unreachable device is retried. What a value is (a setpoint, on/off, a dict for lights) is the device's
+so a restart in between still restores it. Values are written only if the device does not already have them
+(a re-check reads the tracked state, it sends nothing); an unreachable device is retried. Enforcing is driven by the
+device's own reports, not by a timer, so a battery device is not woken up for nothing: our own write coming back
+does not trigger another one, and a late confirmation is not mistaken for a failure. What a value is (a setpoint, on/off, a dict for lights) is the device's
 `get() / put() / same()`.
 """
 
@@ -51,7 +54,8 @@ class Claim:
 
 
 class Arbiter:
-    INTERVAL = 30.0  # seconds between re-writes of an enforced override
+    SETTLE = 5.0  # seconds after a hand-made change before it is put back (a dial turned click by click is one change)
+    SAFETY = 600.0  # seconds between re-checks of an enforced override (a missed report, a silent drift)
     RETRY = 30.0  # seconds between attempts while the device is unreachable
 
     def __init__(self, hub: "Hub", device: "Device") -> None:
@@ -64,6 +68,9 @@ class Arbiter:
         self.owed = self.name in self._store  # the base still has to reach the device (pending, or waiting for overrides)
         self._until: dict[str, str] = {}
         self._done: Callable[[], None] | None = None
+        from .hub import Sub  # here, not at the top: hub.py imports this module
+
+        hub.bus.subs.append(Sub("change", self._on_change, self, self.name))  # owned by the arbiter: outlives a rule reload
         for source, iso in (saved.get("until") or {}).items():  # a restart in the middle of a timed override: end it on time
             try:
                 until = datetime.fromisoformat(iso)
@@ -165,17 +172,32 @@ class Arbiter:
 
         self.hub.tasks.start(expire(), key=("expire", self.name, source), label=self.name)
 
-    def _kick(self) -> None:
-        self.hub.tasks.start(self._run(), key=("arbiter", self.name), label=self.name)
+    def _kick(self, delay: float = 0.0) -> None:
+        self.hub.tasks.start(self._run(delay), key=("arbiter", self.name), label=self.name)
 
-    async def _run(self) -> None:
+    def _top(self) -> Claim | None:
+        return max(self.claims.values(), key=lambda c: (c.priority, c.order), default=None)
+
+    def _on_change(self, change: Any) -> None:
+        """The controlled value changed behind our back (or was re-synced after a reconnect): put it back, once it has settled.
+        Our own write coming back (`source == "rule"`) is ignored - that is what keeps this from looping."""
+        try:
+            top = self._top()
+            if (top is not None and top.enforce and change.device is self.device and change.source != "rule"
+                    and change.field in self.device.CONTROLS):
+                self._kick(self.SETTLE)  # restarts the run: a burst of changes becomes one write
+        except Exception:  # a bus handler never raises
+            log.exception("%s: could not react to %r", self.name, change)
+
+    async def _run(self, delay: float = 0.0) -> None:
+        if delay:
+            await self.hub.sleep(delay)
         while True:
-            if self.claims:
-                claim = max(self.claims.values(), key=lambda c: (c.priority, c.order))
+            if (claim := self._top()) is not None:
                 await self._ensure(claim.resolve())
                 if not claim.enforce:
                     return
-                await self.hub.sleep(self.INTERVAL)
+                await self.hub.sleep(self.SAFETY)
                 continue
             if self.owed:
                 await self._ensure(self.base)  # no override left: the base, once

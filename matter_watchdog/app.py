@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import api, ble, dashboard
-from .config import Config, load_config
+from .config import Config, load_config, prepare_data_dir
 from .errors import SetupError
 from .hub import Hub
 from .rules import RuleSet
@@ -55,6 +55,7 @@ def _static(cfg: Config) -> Config:
 async def run(config_path: str | Path) -> int:
     try:
         cfg = load_config(config_path)
+        prepare_data_dir(cfg)  # before the hub reads the state file
         hub = Hub(cfg)
         rules = RuleSet(hub)
         rules.start(cfg)

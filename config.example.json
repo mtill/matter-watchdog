@@ -59,6 +59,9 @@
 
   // ===== Dashboard, API and files ============================================
 
+  // State, history, status and the pid file live in this folder (created on start, relative to this file).
+  // "data" is the default; "." keeps them next to the config like older versions did.
+  "data_folder": "data",
   "hygrometer_csv_folder": "hygrometer-data",
   "dashboard": { "port": 6141 },   // charts at http://<this machine>:6141/
   "rules_folder": "rules",         // the Python rule files

@@ -1,6 +1,7 @@
 """The JSON config (comments allowed) says what *exists*; what should *happen* is Python (rules/). Validated once, then immutable."""
 
 import difflib
+import logging
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ TOP = ("matter_server", "buzzer", "alerts", *KINDS, "rules_folder", "rule_files"
 ALERTS = ("command", "command_timeout_seconds", "ntfy", "telegram", "repeat_cooldown_seconds", "max_messages_per_hour")
 # per kind: the sub-objects that become device options, e.g. thermostats[].setpoint_limits_c {min, max, step} -> min=, max=, step=
 DEVICE_OPTIONS = {"thermostat": "setpoint_limits_c", "light": "kelvin_limits"}
+DEFAULT_DATA_FOLDER = "data"  # state, history, status and pid file live here, next to the config
 FIRST_HYGROMETER_ID = 901  # hygrometers are not Matter devices: they are numbered 901, 902, ... in list order
 
 
@@ -59,6 +61,7 @@ class Config:
     hygrometer_data: Path
     dashboard: dict[str, Any] | None  # {"host", "port"}; None: no dashboard
     api: dict[str, Any] | None = None  # {"token", "host", "port"}; None: no REST API
+    legacy_dir: Path | None = None  # the config folder, when `data_folder` is not set: files from before data/ are moved from there
 
     @property
     def names(self) -> dict[int, str]:
@@ -82,6 +85,19 @@ class Config:
     @property
     def pid_file(self) -> Path:
         return self.data_dir / "matter_watchdog.pid"
+
+
+def prepare_data_dir(cfg: Config) -> None:
+    """Create the data folder; a state or history file left next to the config by an older version moves into it
+    (the state may hold a setpoint still owed to a thermostat). Never overwrites a file that is already there."""
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    if cfg.legacy_dir is None:
+        return
+    for new in (cfg.state_file, cfg.history_file):
+        old = cfg.legacy_dir / new.name
+        if old.is_file() and not new.exists():
+            old.rename(new)
+            logging.getLogger("matter_watchdog").info("Moved %s to %s.", old, new)
 
 
 def load_config(path: str | Path) -> Config:
@@ -142,7 +158,7 @@ def load_config(path: str | Path) -> Config:
     settings = raw.get("rule_settings") or {}
     if not isinstance(settings, dict):
         raise SetupError('config: "rule_settings" must be an object with one block per rule')
-    data_dir = base / raw.get("data_folder", ".")
+    data_dir = base / raw.get("data_folder", DEFAULT_DATA_FOLDER)
     if (dashboard := raw.get("dashboard")) is not None:
         check_keys(dashboard, ("host", "port"), "dashboard")
     if (api := raw.get("api")) is not None:
@@ -155,4 +171,5 @@ def load_config(path: str | Path) -> Config:
         tuple(base / f for f in raw.get("rule_files", ())),
         settings, data_dir,
         base / raw.get("hygrometer_csv_folder", "hygrometer-data"), dashboard, api,
+        legacy_dir=base if "data_folder" not in raw else None,
     )

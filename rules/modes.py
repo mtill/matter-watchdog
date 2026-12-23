@@ -7,7 +7,7 @@
                                           "alert_when_opened": ["haustuer_sensor"] } } }
 
 `heating_c`: all thermostats' setpoint: a number, "min", or per thermostat { "default": 16, "<id>": "min" }.
-`turn_off`: plugs / lights switched off. `undo_manual_changes`: a hand-made change is put back (every 30 s).
+`turn_off`: plugs / lights switched off. `undo_manual_changes`: a hand-made change is put back a few seconds after the device reports it.
 `alert_when_opened`: sensors that send a message when they open. `calendar` dates are "2026-12-27" (`to`: that whole
 day) or "2026-12-27 18:30"; the first matching period wins.
 

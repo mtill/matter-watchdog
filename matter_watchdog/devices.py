@@ -125,6 +125,7 @@ class Device:
     FIELDS: Mapping[str, F] = {}
     TRACE: frozenset[str] = frozenset()  # changes worth an info line in the log
     QUIET: frozenset[str] = frozenset()  # too chatty for the history
+    CONTROLS: frozenset[str] = frozenset()  # the fields `get()` is made of: a change of one is a change of the controlled value
 
     def __init__(self, node: int, name: str, link: Link, ledger: Ledger | None = None,
                  endpoint: int | None = 1, **options: Any) -> None:
@@ -239,6 +240,7 @@ class Thermostat(Device):
         "max_limit": F(THERMOSTAT, 0x16, _centi), "mode": F(THERMOSTAT, 0x1C, _int),
     }
     TRACE = frozenset({"temperature", "setpoint", "mode", "demand"})
+    CONTROLS = frozenset({"setpoint"})
     MODES = {0: "off", 1: "auto", 3: "cool", 4: "heat", 5: "emergency heat", 6: "precooling", 7: "fan only", 8: "dry", 9: "sleep"}
     RECENT = 15.0  # seconds during which our own write counts as "the setpoint", until the device reports it
 
@@ -316,6 +318,7 @@ class Plug(Device):
         "power_w": F(ELECTRICAL_POWER, 8, _milli), "energy_kwh": F(ELECTRICAL_ENERGY, 1, _energy_kwh),
     }
     QUIET = frozenset({"voltage_v", "current_a", "power_w", "energy_kwh"})
+    CONTROLS = frozenset({"on"})
 
     @property
     def is_on(self) -> bool | None:
@@ -375,6 +378,7 @@ class Light(Device):
         "on": F(ONOFF, 0, _bool), "level": F(LEVEL, 0, _int), "mireds": F(COLOR, 7, _int),
         "min_mireds": F(COLOR, 0x400B, _int), "max_mireds": F(COLOR, 0x400C, _int),
     }
+    CONTROLS = frozenset({"on", "level", "mireds"})
     MAX_LEVEL, TRANSITION = 254, 2  # transition: tenths of a second
     NO_OPTIONS = {"optionsMask": 0, "optionsOverride": 0}
 
