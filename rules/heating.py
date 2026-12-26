@@ -74,7 +74,7 @@ def _manual_timeout(w, timeouts):
 
         # Is the manual value still there: on the device, or remembered for when a window closes / a mode ends?
         on_device = has_value(heater.setpoint)
-        if on_device or (arbiter.overridden and has_value(arbiter.base)):
+        if on_device or (arbiter.owed and has_value(arbiter.base)):
             w.log.info("%s: manual setpoint %g degC timed out -> minimum.", heater.name, value)
             w.record("manual_timeout", device=heater.name, node=node, value=value)
             arbiter.set_base(heater.minimum)  # written now, or once the overrides have ended

@@ -291,9 +291,10 @@ class Thermostat(Device):
             raise DeviceError(f"{self.name}: {celsius!r} degC is outside the allowed range {lo:g}-{hi:g} degC")
         target = round(min(hi, max(lo, math.floor(celsius / self.step + 0.5) * self.step)), 2)
         self.expect("setpoint", value=target, tolerance=0.5)
+        self.sent = target  # before the request: the report can arrive before the response does
         await self.link.request("write_attribute", {
             "node_id": self.node, "attribute_path": f"{self.endpoint}/{THERMOSTAT}/{0x12}", "value": round(target * 100)})
-        self._written, self.sent = (target, time.monotonic()), target
+        self._written = (target, time.monotonic())
         return target
 
     def summary(self) -> str:
