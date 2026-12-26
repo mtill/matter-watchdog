@@ -114,6 +114,22 @@ change is put back `Arbiter.SETTLE` (5 s) after it was reported (a dial turned c
 `Arbiter.SAFETY` (10 min) the tracked value is re-checked in case a report got lost. A re-check reads the tracked state
 and sends nothing unless the value differs.
 
+### Manual temperature changes
+
+A thermostat that is set by hand (dial, app, `thermostat set`) goes to its minimum after 90 minutes. Set the time for
+all thermostats in `default` and for single ones in `per_device` (`null`: never):
+
+    "heating": {
+      "default":    { "manual_timeout_minutes": 90 },
+      "per_device": { "wohnzimmer_thermostat": { "manual_timeout_minutes": 180 },
+                      "bad_oben_thermostat":   { "manual_timeout_minutes": null } }
+    }
+
+Every further change restarts the countdown, and a schedule entry that starts meanwhile ends it. While a window is open
+or a mode has `undo_manual_changes`, a manual change is undone and starts no countdown. A thermostat with
+`"enabled": false` in `heating` has no countdown either. Changes made while the daemon was not running are not seen.
+`status` shows the running countdowns.
+
 Rule options live in `rule_settings.<rule>` as `default` + `per_device.<device id>` (dicts merge, `null` switches off).
 In `window`, the list is called `devices`: only the devices in it take part.
 `config.json` may contain `//` and `/* */` comments (but no trailing commas); a rule declares a

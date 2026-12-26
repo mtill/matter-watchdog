@@ -248,6 +248,7 @@ class Thermostat(Device):
         super().__init__(*args, **kw)
         self.cfg_min, self.cfg_max, self.step = min, max, step
         self._written: tuple[float, float] | None = None
+        self.sent: float | None = None  # the last setpoint we wrote, however long ago
 
     def take(self, a: Attr, field: str) -> Change | None:
         if field == "setpoint" and self.endpoint in (None, a.ep):
@@ -292,7 +293,7 @@ class Thermostat(Device):
         self.expect("setpoint", value=target, tolerance=0.5)
         await self.link.request("write_attribute", {
             "node_id": self.node, "attribute_path": f"{self.endpoint}/{THERMOSTAT}/{0x12}", "value": round(target * 100)})
-        self._written = (target, time.monotonic())
+        self._written, self.sent = (target, time.monotonic()), target
         return target
 
     def summary(self) -> str:

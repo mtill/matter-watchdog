@@ -86,6 +86,12 @@ class Arbiter:
     def overridden(self) -> bool:
         return bool(self.claims)
 
+    @property
+    def enforced(self) -> bool:
+        """Is a hand-made change put back right now?"""
+        top = self._top()
+        return top is not None and top.enforce
+
     def has(self, source: str) -> bool:
         return source in self.claims
 

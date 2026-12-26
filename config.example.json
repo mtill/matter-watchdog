@@ -87,7 +87,14 @@
         // every day at 20:00, turn down to 5.0 °C
         "schedule": [ { "time": "20:00", "temperature_c": 5.0 } ],
         // false: if the daemon was not running at 20:00, do not catch up later
-        "apply_missed": false
+        "apply_missed": false,
+        // set by hand (dial, app): down to the minimum after this many minutes. null = never
+        "manual_timeout_minutes": 90
+      },
+      // own values for single thermostats
+      "per_device": {
+        // "wohnzimmer_thermostat": { "manual_timeout_minutes": 180 },
+        // "bad_oben_thermostat":   { "manual_timeout_minutes": null }
       }
     },
 

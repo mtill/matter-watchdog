@@ -107,10 +107,11 @@ class ScheduleRunner:
         w.report(self.status)
 
     def add(self, device: Any, arbiter: "Arbiter", schedule: Schedule, *, catch_up: bool = True,
-            label: Callable[[Any], str] = repr) -> None:
+            label: Callable[[Any], str] = repr, on_apply: Callable[[], None] | None = None) -> None:
         if schedule:
             self.items.append({"device": device, "arbiter": arbiter, "schedule": schedule, "catch_up": catch_up,
-                               "label": label, "pending": None})
+                               "label": label, "pending": None,
+                               "on_apply": on_apply})
 
     def tick(self) -> None:
         now = self.w.now()
@@ -122,6 +123,8 @@ class ScheduleRunner:
                 self.w.state[key] = entry.key  # first start: note what is in force, change nothing
                 continue
             item["pending"] = entry.key
+            if item["on_apply"]:
+                item["on_apply"]()
             self.w.log.info("Schedule: %s -> %s (entry of %s).", item["device"].name, item["label"](entry.value), entry.when.isoformat())
             item["arbiter"].set_base(entry.value, on_done=lambda e=entry, i=item, k=key: self._applied(i, k, e))
 
